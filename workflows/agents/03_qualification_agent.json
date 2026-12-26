@@ -1,0 +1,283 @@
+{
+  "name": "03 — Qualification Agent",
+  "nodes": [
+    {
+      "id": "64721008-7474-5b07-9746-dac3c07afdd7",
+      "name": "Note_Qual",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        120,
+        40
+      ],
+      "parameters": {
+        "content": "## 03 — Qualification Agent (Квалификация лида)\n1. Объединяет новые ответы с уже собранными слотами (не переспрашивает!)\n2. Детерминированно считает qualification_score (0–100) и стадию лида\n3. Идемпотентно создаёт/обновляет лид в PostgreSQL (без дублей)\n4. Задаёт 1–2 точных вопроса (через LLM или честный fallback)",
+        "height": 165,
+        "width": 820,
+        "color": 5
+      }
+    },
+    {
+      "id": "c2bf741a-f6f0-5f56-ace8-49ad485aa955",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        160,
+        300
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "e29ae910-2022-5a91-8ccb-8e412836058a",
+      "name": "Compute Missing Fields & Lead Score",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        300
+      ],
+      "parameters": {
+        "jsCode": "\nconst inp = $input.first().json || {};\nconst startedAt = Date.now();\nconst slots = { ...(inp.collected_slots || {}) };\nif (inp.product) slots.product = inp.product;\n\n// Вычисляем только действительно недостающие поля (не задаём повторных вопросов!)\nconst missing = [];\nif (!slots.product) missing.push('product');\nif (!slots.employees_count) missing.push('employees_count');\nif (!slots.monthly_operations) missing.push('monthly_operations');\nif (!slots.timeline) missing.push('timeline');\n\nlet score = 20;\nif (slots.product) score += 25;\nif (slots.employees_count) score += 20;\nif (slots.monthly_operations) score += 20;\nif (slots.timeline) score += 15;\n\nlet companySize = slots.company_size || null;\nif (!companySize && slots.employees_count) {\n  if (slots.employees_count <= 10) companySize = 'micro';\n  else if (slots.employees_count <= 50) companySize = 'small';\n  else if (slots.employees_count <= 200) companySize = 'medium';\n  else companySize = 'enterprise';\n}\nconst stage = score >= 75 ? 'qualified' : 'qualifying';\nconst ikey = 'lead-' + (inp.conversation_id || inp.request_id || 'conv') + '-' + (slots.product || 'general');\n\nconst llmKey = ($env.FLOWDESK_LLM_API_KEY || '').trim();\nconst llmBase = ($env.FLOWDESK_LLM_BASE_URL || 'https://api.groq.com/openai/v1').replace(/\\/$/, '');\nconst llmModel = ($env.FLOWDESK_LLM_MODEL || 'llama-3.3-70b-versatile').trim();\n\nreturn [{\n  json: {\n    ...inp,\n    started_at_ms: startedAt,\n    collected_slots: { ...slots, company_size: companySize },\n    missing_fields: missing,\n    qualification_score: score,\n    company_size: companySize,\n    lead_stage: stage,\n    lead_idempotency_key: ikey,\n    should_call_llm: Boolean(llmKey && !inp.force_deterministic),\n    llm_url: llmBase + '/chat/completions',\n    llm_key: llmKey,\n    llm_body: {\n      model: llmModel,\n      temperature: 0.3,\n      max_tokens: 260,\n      messages: [\n        {\n          role: 'system',\n          content: 'Ты — Qualification Agent компании FlowDesk. Подтверди уже известные параметры клиента и вежливо задай 1–2 вопроса строго по missing_fields. Не переспрашивай то, что уже есть в collected_slots. Не называй цен. Отвечай кратко на русском.'\n        },\n        {\n          role: 'user',\n          content: JSON.stringify({ user_message: inp.user_message, collected_slots: slots, missing_fields: missing.slice(0, 2) })\n        }\n      ]\n    }\n  }\n}];\n"
+      }
+    },
+    {
+      "id": "720fae95-8beb-5255-aa0e-f053bdf69701",
+      "name": "Upsert Lead (Idempotent PG)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        680,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO flowdesk.leads (\n  idempotency_key, customer_id, conversation_id, product_id, stage,\n  company_size, employees_count, monthly_operations, timeline, need_summary, qualification_score, source\n)\nSELECT $1, $2::int, NULLIF($3, '')::uuid,\n       (SELECT id FROM flowdesk.products WHERE LOWER(code) = LOWER($4)),\n       $5, $6, $7::int, $8::int, $9, $10, $11::int, 'ai_qualification_agent'\nWHERE $2::int IS NOT NULL\nON CONFLICT (idempotency_key) DO UPDATE SET\n  stage = EXCLUDED.stage,\n  company_size = COALESCE(EXCLUDED.company_size, flowdesk.leads.company_size),\n  employees_count = COALESCE(EXCLUDED.employees_count, flowdesk.leads.employees_count),\n  monthly_operations = COALESCE(EXCLUDED.monthly_operations, flowdesk.leads.monthly_operations),\n  timeline = COALESCE(EXCLUDED.timeline, flowdesk.leads.timeline),\n  qualification_score = GREATEST(flowdesk.leads.qualification_score, EXCLUDED.qualification_score),\n  updated_at = NOW()\nRETURNING id, stage, qualification_score;",
+        "options": {
+          "queryReplacement": "={{ [$json.lead_idempotency_key, $json.customer_id || null, $json.conversation_id || '', $json.collected_slots.product || null, $json.lead_stage, $json.company_size || null, $json.collected_slots.employees_count || null, $json.collected_slots.monthly_operations || null, $json.collected_slots.timeline || null, String($json.user_message || '').slice(0, 300), $json.qualification_score] }}"
+        }
+      }
+    },
+    {
+      "id": "9b8760b4-ceb5-54b4-a7f2-0fa77aa0c729",
+      "name": "Use LLM for Follow-up?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        940,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "qual_c1",
+              "leftValue": "={{ $('Compute Missing Fields & Lead Score').first().json.should_call_llm }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "c2e361e8-4beb-57c6-be72-70a2fb85fd04",
+      "name": "Cloud LLM (Qualification)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        220
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 800,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Compute Missing Fields & Lead Score').first().json.llm_url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $('Compute Missing Fields & Lead Score').first().json.llm_key }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Compute Missing Fields & Lead Score').first().json.llm_body) }}",
+        "options": {
+          "timeout": 15000,
+          "fullResponse": true,
+          "neverError": true
+        }
+      }
+    },
+    {
+      "id": "a44bbf1d-059a-5cae-8518-dcc40c7f35a1",
+      "name": "Build Qualification Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1480,
+        300
+      ],
+      "parameters": {
+        "jsCode": "\nconst ctx = $('Compute Missing Fields & Lead Score').first().json;\nconst leadRow = $('Upsert Lead (Idempotent PG)').first().json || {};\nconst llmOut = $input.first().json || {};\nconst slots = ctx.collected_slots || {};\nconst missing = ctx.missing_fields || [];\n\nlet reply = '';\nlet usedModel = 'deterministic_fallback';\nlet tokensUsed = 0;\nlet logStatus = 'fallback';\n\nif (ctx.should_call_llm && llmOut.statusCode === 200 && llmOut.body?.choices?.[0]?.message?.content) {\n  reply = String(llmOut.body.choices[0].message.content).trim();\n  usedModel = llmOut.body.model || ctx.llm_body.model;\n  tokensUsed = Number(llmOut.body.usage?.total_tokens || 0);\n  logStatus = 'success';\n} else {\n  const known = [];\n  if (slots.product) known.push('продукт ' + slots.product);\n  if (slots.employees_count) known.push(slots.employees_count + ' сотрудников');\n  if (slots.monthly_operations) known.push('~' + slots.monthly_operations + ' операций/мес');\n  if (slots.timeline) known.push('срок запуска: ' + slots.timeline);\n\n  const qMap = {\n    product: 'Какой продукт FlowDesk вас интересует: FlowDocs (ЭДО), FlowCRM (продажи), FlowReports (аналитика) или FlowLogistics (перевозки)?',\n    employees_count: 'Сколько сотрудников планируют работать в системе (например: до 10, до 50 или до 200)?',\n    monthly_operations: 'Какой ориентировочный объём операций/документов в месяц у вашей компании?',\n    timeline: 'В какие сроки планируете запуск?'\n  };\n  const ask = missing.slice(0, 2).map(k => qMap[k]).filter(Boolean);\n  reply = (known.length ? ('Зафиксировал ваши параметры: ' + known.join(', ') + '.\\n') : 'Помогу подобрать оптимальное решение FlowDesk.\\n')\n        + (ask.length ? ('Чтобы точно подобрать тариф из базы, уточните, пожалуйста:\\n• ' + ask.join('\\n• ')) : 'Параметров достаточно — могу сразу подобрать тариф из базы или записать на демонстрацию!');\n}\n\nreturn [{\n  json: {\n    request_id: ctx.request_id,\n    conversation_id: ctx.conversation_id,\n    workflow_name: '03_qualification_agent',\n    agent_name: 'qualification_agent',\n    intent: 'new_sale',\n    product: slots.product || null,\n    lead_id: leadRow.id || null,\n    qualification_score: ctx.qualification_score,\n    collected_slots: slots,\n    missing_fields: missing,\n    draft_response: reply,\n    db_ground_truth: { tariffs: [], max_discount_pct: 0 },\n    model: usedModel,\n    prompt_version: 'v1.0',\n    duration_ms: Math.max(1, Date.now() - Number(ctx.started_at_ms || Date.now())),\n    log_status: logStatus,\n    tokens_used: tokensUsed,\n    data_source: ctx.data_source || 'live'\n  }\n}];\n"
+      }
+    },
+    {
+      "id": "e7f89228-1d57-5dd4-befd-1ed69de5c86b",
+      "name": "Log Qualification Execution",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1740,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO flowdesk.agent_logs (\n  request_id, conversation_id, workflow_name, agent_name, intent, product_code,\n  model, prompt_version, started_at, finished_at, duration_ms, status,\n  error_type, tokens_used, handoff_reason, data_source\n) VALUES (\n  $1, NULLIF($2, '')::uuid, $3, $4, $5, $6, $7, $8,\n  NOW() - ($9::int * INTERVAL '1 millisecond'), NOW(), $9::int,\n  $10, $11, $12::int, $13, $14\n) RETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [$json.request_id || 'req-local', $json.conversation_id || '', $json.workflow_name, $json.agent_name, $json.intent || null, $json.product || null, $json.model || 'deterministic', $json.prompt_version || 'v1.0', Math.max(0, Number($json.duration_ms || 1)), $json.log_status || 'success', $json.error_type || null, $json.tokens_used !== undefined ? $json.tokens_used : 0, $json.handoff_reason || null, $json.data_source || 'live'] }}"
+        }
+      }
+    },
+    {
+      "id": "d04744f1-468a-5e34-a7bc-fe2c12a7299d",
+      "name": "Return Qualification Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        300
+      ],
+      "parameters": {
+        "jsCode": "return [$('Build Qualification Reply').first()];"
+      }
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Compute Missing Fields & Lead Score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute Missing Fields & Lead Score": {
+      "main": [
+        [
+          {
+            "node": "Upsert Lead (Idempotent PG)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Lead (Idempotent PG)": {
+      "main": [
+        [
+          {
+            "node": "Use LLM for Follow-up?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Use LLM for Follow-up?": {
+      "main": [
+        [
+          {
+            "node": "Cloud LLM (Qualification)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Qualification Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cloud LLM (Qualification)": {
+      "main": [
+        [
+          {
+            "node": "Build Qualification Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Qualification Reply": {
+      "main": [
+        [
+          {
+            "node": "Log Qualification Execution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Qualification Execution": {
+      "main": [
+        [
+          {
+            "node": "Return Qualification Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "nRy1j1KyqkNYfrae"
+  }
+}

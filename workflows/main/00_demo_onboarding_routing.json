@@ -1,0 +1,291 @@
+{
+  "name": "00 — Demo Onboarding & Routing",
+  "nodes": [
+    {
+      "id": "d3968730-2105-52f8-86c6-3014f70cee02",
+      "name": "Note_Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        160,
+        80
+      ],
+      "parameters": {
+        "content": "## Учебный сценарий (Этапы 3–5)\nДемонстрация базовых нод n8n:\n1. Manual Trigger → Edit Fields (Set)\n2. Switch по типу запроса\n3. IF для проверки лимита сотрудников\n4. Code (JS) и Merge для сборки ответа",
+        "height": 170,
+        "width": 560,
+        "color": 4
+      }
+    },
+    {
+      "id": "dfda0969-98ac-5884-9c44-e415efe5a2ff",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        200,
+        320
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "5546e3e4-15a6-5d29-be45-56a7e4cf7d78",
+      "name": "Prepare Demo Payload",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        440,
+        320
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1",
+              "name": "client_name",
+              "value": "ООО ВекторТрейд",
+              "type": "string"
+            },
+            {
+              "id": "a2",
+              "name": "product",
+              "value": "FlowDocs",
+              "type": "string"
+            },
+            {
+              "id": "a3",
+              "name": "employees",
+              "value": 35,
+              "type": "number"
+            },
+            {
+              "id": "a4",
+              "name": "intent",
+              "value": "pricing",
+              "type": "string"
+            },
+            {
+              "id": "a5",
+              "name": "received_at",
+              "value": "={{ $now.toISO() }}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "d17d114b-6d8f-5b33-bb29-24feaac6fbb4",
+      "name": "Route by Intent",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        700,
+        320
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "outputKey": "pricing",
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "c1",
+                    "leftValue": "={{ $json.intent }}",
+                    "rightValue": "pricing",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "support",
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "c2",
+                    "leftValue": "={{ $json.intent }}",
+                    "rightValue": "technical_support",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      }
+    },
+    {
+      "id": "4718205d-9332-598d-994b-b4c461c52dea",
+      "name": "Is Small Team (<= 50)?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        960,
+        260
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "i1",
+              "leftValue": "={{ $json.employees }}",
+              "rightValue": 50,
+              "operator": {
+                "type": "number",
+                "operation": "lte"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "617fefba-cefe-54e1-8ecc-fef3af126772",
+      "name": "Recommend SMB Tier",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1220,
+        200
+      ],
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst tier = item.employees <= 10 ? 'Старт' : 'Бизнес';\nreturn [{ json: { ...item, recommended_tier: tier, route: 'smb_auto' } }];"
+      }
+    },
+    {
+      "id": "35c96ba7-6a67-5726-a6dc-e28981dae7af",
+      "name": "Recommend Enterprise Tier",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1220,
+        360
+      ],
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst tier = item.employees <= 200 ? 'Профессиональный' : 'Корпоративный';\nreturn [{ json: { ...item, recommended_tier: tier, route: 'enterprise_review' } }];"
+      }
+    },
+    {
+      "id": "74ec48da-40f3-59f2-9027-a0edbcfe330a",
+      "name": "Merge Branches",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        1480,
+        280
+      ],
+      "parameters": {
+        "mode": "append"
+      }
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Prepare Demo Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Demo Payload": {
+      "main": [
+        [
+          {
+            "node": "Route by Intent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Intent": {
+      "main": [
+        [
+          {
+            "node": "Is Small Team (<= 50)?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [],
+        []
+      ]
+    },
+    "Is Small Team (<= 50)?": {
+      "main": [
+        [
+          {
+            "node": "Recommend SMB Tier",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Recommend Enterprise Tier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recommend SMB Tier": {
+      "main": [
+        [
+          {
+            "node": "Merge Branches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recommend Enterprise Tier": {
+      "main": [
+        [
+          {
+            "node": "Merge Branches",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

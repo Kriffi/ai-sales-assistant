@@ -1,0 +1,160 @@
+{
+  "name": "09 — Quality Control",
+  "nodes": [
+    {
+      "id": "6d21c65f-3d4a-54b3-a34e-0fa81fb79a08",
+      "name": "Note_QC",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        120,
+        40
+      ],
+      "parameters": {
+        "content": "## 09 — Quality Control (Контроль качества ответов)\nДетерминированная проверка каждого ответа перед отправкой клиенту:\n1. Непустой и релевантный ответ\n2. Сверка всех упомянутых цен с db_ground_truth (защита от галлюцинаций цен!)\n3. Проверка отсутствия самовольных скидок > max_discount_pct\n4. Защита от утечки секретов, SQL и stack trace\n5. Запись вердикта в flowdesk.feedback и эскалация при провале",
+        "height": 185,
+        "width": 860,
+        "color": 7
+      }
+    },
+    {
+      "id": "e868ddc7-4916-5513-b2c9-5bf3be13a7d0",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        160,
+        320
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "7a36d0f5-46b7-5d0d-853c-6e5de392d7d5",
+      "name": "Deterministic Ground-Truth & Leak Audit",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        320
+      ],
+      "parameters": {
+        "jsCode": "\nconst inp = $input.first().json || {};\nconst startedAt = Date.now();\nconst text = String(inp.draft_response || '').trim();\nconst gt = inp.db_ground_truth || {};\nconst agent = inp.agent_name || 'unknown';\nconst issues = [];\n\n// 1. Проверка непустого ответа\nif (!text || text.length < 10) {\n  issues.push('empty_or_too_short_response');\n}\n\n// 2. Проверка отсутствия утечки секретов, SQL и внутренних ошибок\nif (/(npg_[A-Za-z0-9]{6,}|gsk_[A-Za-z0-9]{10,}|sk-or-v1-|postgresql:\\/\\/|stack\\s*trace|SyntaxError|TypeError|SELECT\\s+\\*\\s+FROM)/i.test(text)) {\n  issues.push('internal_or_secret_leak_detected');\n}\n\n// 3. Проверка цен по БД (для sales_agent и renewal_agent)\nif ((agent === 'sales_agent' || agent === 'renewal_agent') && Array.isArray(gt.allowed_prices) && gt.allowed_prices.length > 0) {\n  const allowedSet = new Set(gt.allowed_prices.map(n => Math.round(Number(n))));\n  // Также допускаем расчётную годовую экономию (monthly*12 - yearly)\n  if (Array.isArray(gt.tariffs)) {\n    for (const t of gt.tariffs) {\n      allowedSet.add(Math.round(Number(t.price_monthly) * 12 - Number(t.price_yearly)));\n    }\n  }\n  const priceMatches = [...text.matchAll(/(\\d[\\d\\s]{2,7})\\s*(?:руб|₽|rub)/gi)];\n  for (const m of priceMatches) {\n    const val = Math.round(Number(m[1].replace(/\\s+/g, '')));\n    if (val > 0 && !allowedSet.has(val)) {\n      issues.push('hallucinated_price:' + val);\n    }\n  }\n}\n\n// 4. Проверка недопустимых скидок (не путаем с вежливым отказом «превышает лимит»!)\nif (agent === 'sales_agent' || agent === 'renewal_agent') {\n  const maxDisc = Number(gt.max_discount_pct !== undefined ? gt.max_discount_pct : 15);\n  const discGrant = text.match(/(?:предостав|согласу|дадим|даём|ваша\\s+скидка)[^.\\n]{0,40}?(\\d{1,2})\\s*%/i);\n  if (discGrant && Number(discGrant[1]) > maxDisc) {\n    issues.push('unauthorized_discount_promised:' + discGrant[1] + '%');\n  }\n}\n\n// 5. Для Knowledge Agent с найденными чанками обязательно указание источника [KB-XX]\nif (agent === 'knowledge_agent' && Number(gt.chunks_found || 0) > 0 && !/KB-\\d{2}/i.test(text)) {\n  issues.push('missing_rag_source_citation');\n}\n\nconst passed = issues.length === 0;\nconst retryCount = Number(inp.retry_count || 0);\nconst action = passed ? 'approve' : (retryCount < 1 ? 'retry' : 'handoff');\n\nreturn [{\n  json: {\n    request_id: inp.request_id,\n    conversation_id: inp.conversation_id,\n    customer_id: inp.customer_id || null,\n    workflow_name: '09_quality_control',\n    agent_name: 'quality_control',\n    checked_agent: agent,\n    intent: inp.intent || null,\n    product: inp.product || null,\n    qc_passed: passed,\n    qc_issues: issues,\n    qc_action: action,\n    final_response: passed ? text : (action === 'handoff'\n      ? 'Чтобы гарантировать точность коммерческих условий, я передал ваш вопрос профильному менеджеру FlowDesk.'\n      : text),\n    model: 'deterministic',\n    prompt_version: 'v1.0',\n    duration_ms: Math.max(1, Date.now() - startedAt),\n    log_status: passed ? 'success' : 'error',\n    error_type: passed ? null : issues.join(','),\n    tokens_used: 0,\n    data_source: inp.data_source || 'live'\n  }\n}];\n"
+      }
+    },
+    {
+      "id": "96b03dab-4028-5f0b-a395-47ef6abc855d",
+      "name": "Record QC Audit in Feedback Table",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        720,
+        320
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO flowdesk.feedback (conversation_id, customer_id, qc_passed, qc_issues, comment)\nVALUES (NULLIF($1, '')::uuid, $2::int, $3::boolean, $4::jsonb, $5)\nRETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [$json.conversation_id || '', $json.customer_id || null, $json.qc_passed, JSON.stringify($json.qc_issues || []), 'QC check for ' + $json.checked_agent] }}"
+        }
+      }
+    },
+    {
+      "id": "8e8c05ef-96d6-550a-b523-3b126bc2b31c",
+      "name": "Log QC Execution",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1000,
+        320
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO flowdesk.agent_logs (\n  request_id, conversation_id, workflow_name, agent_name, intent, product_code,\n  model, prompt_version, started_at, finished_at, duration_ms, status,\n  error_type, tokens_used, handoff_reason, data_source\n) VALUES (\n  $1, NULLIF($2, '')::uuid, $3, $4, $5, $6, $7, $8,\n  NOW() - ($9::int * INTERVAL '1 millisecond'), NOW(), $9::int,\n  $10, $11, $12::int, $13, $14\n) RETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [$json.request_id || 'req-local', $json.conversation_id || '', $json.workflow_name, $json.agent_name, $json.intent || null, $json.product || null, $json.model || 'deterministic', $json.prompt_version || 'v1.0', Math.max(0, Number($json.duration_ms || 1)), $json.log_status || 'success', $json.error_type || null, $json.tokens_used !== undefined ? $json.tokens_used : 0, $json.handoff_reason || null, $json.data_source || 'live'] }}"
+        }
+      }
+    },
+    {
+      "id": "5093e741-eafb-52a3-b596-1e9a098fdb37",
+      "name": "Return QC Verdict",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1240,
+        320
+      ],
+      "parameters": {
+        "jsCode": "return [$('Deterministic Ground-Truth & Leak Audit').first()];"
+      }
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Deterministic Ground-Truth & Leak Audit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deterministic Ground-Truth & Leak Audit": {
+      "main": [
+        [
+          {
+            "node": "Record QC Audit in Feedback Table",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record QC Audit in Feedback Table": {
+      "main": [
+        [
+          {
+            "node": "Log QC Execution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log QC Execution": {
+      "main": [
+        [
+          {
+            "node": "Return QC Verdict",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "nRy1j1KyqkNYfrae"
+  }
+}

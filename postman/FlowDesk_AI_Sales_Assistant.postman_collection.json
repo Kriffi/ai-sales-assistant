@@ -1,0 +1,330 @@
+{
+  "info": {
+    "_postman_id": "flowdesk-ai-sales-assistant-collection-v1",
+    "name": "FlowDesk AI Sales Assistant",
+    "description": "Коллекция REST API учебной CRM FlowDesk и чат-эндпоинта мультиагентного ИИ-ассистента (автотесты Postman включены; секреты вынесены в Environment).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "apikey",
+    "apikey": [
+      { "key": "key", "value": "X-API-Key", "type": "string" },
+      { "key": "value", "value": "{{api_key}}", "type": "string" },
+      { "key": "in", "value": "header", "type": "string" }
+    ]
+  },
+  "item": [
+    {
+      "name": "01 — Customers",
+      "item": [
+        {
+          "name": "GET Customer by External Code (CUST-0001)",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+                "const res = pm.response.json();",
+                "pm.test('ok is true & synthetic flag', () => { pm.expect(res.ok).to.eql(true); pm.expect(res.data.is_synthetic).to.eql(true); });"
+              ]
+            }
+          }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-API-Key", "value": "{{api_key}}" }],
+            "url": "{{base_url}}/customers/{{customer_code}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 — Products",
+      "item": [
+        {
+          "name": "GET All Active Products",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+                "const res = pm.response.json();",
+                "pm.test('Returns 4 FlowDesk products', () => pm.expect(res.count).to.eql(4));"
+              ]
+            }
+          }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-API-Key", "value": "{{api_key}}" }],
+            "url": "{{base_url}}/products"
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 — Tariffs",
+      "item": [
+        {
+          "name": "GET Tariffs Filtered (FlowDocs, 25 emp, 1500 ops)",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+                "const res = pm.response.json();",
+                "pm.test('At least 1 matching tariff returned', () => pm.expect(res.count).to.be.above(0));",
+                "pm.test('All returned tariffs fit limits', () => res.data.forEach(t => { pm.expect(t.max_employees).to.be.at.least(25); pm.expect(t.max_operations).to.be.at.least(1500); }));"
+              ]
+            }
+          }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-API-Key", "value": "{{api_key}}" }],
+            "url": "{{base_url}}/tariffs?product=FlowDocs&employees=25&operations=1500"
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 — Subscriptions",
+      "item": [
+        {
+          "name": "GET Subscription Renewal Quote (Yearly)",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+                "const res = pm.response.json();",
+                "pm.test('Deterministic final_price present', () => pm.expect(Number(res.data.final_price)).to.be.above(0));"
+              ]
+            }
+          }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-API-Key", "value": "{{api_key}}" }],
+            "url": "{{base_url}}/subscriptions/{{subscription_id}}?period=year"
+          }
+        },
+        {
+          "name": "GET Subscription Quote (Requested Discount 25% -> Manager Approval)",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+                "const res = pm.response.json();",
+                "pm.test('Flags needs_manager_approval=true', () => pm.expect(res.data.needs_manager_approval).to.eql(true));"
+              ]
+            }
+          }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-API-Key", "value": "{{api_key}}" }],
+            "url": "{{base_url}}/subscriptions/{{subscription_id}}?period=year&discount_pct=25"
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 — Leads",
+      "item": [
+        {
+          "name": "POST Create Lead (Idempotent)",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('HTTP 201 or 200 (idempotent)', () => pm.expect([200, 201]).to.include(pm.response.code));",
+                "const res = pm.response.json();",
+                "pm.test('Lead ID returned', () => { pm.expect(res.data.id).to.be.above(0); pm.environment.set('lead_id', String(res.data.id)); });"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "X-API-Key", "value": "{{api_key}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"idempotency_key\": \"postman-lead-demo-001\",\n  \"customer_id\": 10,\n  \"product_code\": \"FlowDocs\",\n  \"tariff_code\": \"FLOWDOCS_BUSINESS\",\n  \"stage\": \"qualifying\",\n  \"employees_count\": 30,\n  \"monthly_operations\": 1500,\n  \"timeline\": \"в этом месяце\",\n  \"qualification_score\": 75\n}"
+            },
+            "url": "{{base_url}}/leads"
+          }
+        },
+        {
+          "name": "PATCH Update Lead Stage",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+                "pm.test('Stage updated to qualified', () => pm.expect(pm.response.json().data.stage).to.eql('qualified'));"
+              ]
+            }
+          }],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "X-API-Key", "value": "{{api_key}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"stage\": \"qualified\",\n  \"qualification_score\": 90\n}"
+            },
+            "url": "{{base_url}}/leads/{{lead_id}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "06 — Meetings",
+      "item": [
+        {
+          "name": "GET Available Meeting Slots",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+                "const res = pm.response.json();",
+                "pm.test('Has open slots', () => pm.expect(res.count).to.be.above(0));",
+                "if (res.data.length > 0) pm.environment.set('slot_id', String(res.data[0].slot_id));"
+              ]
+            }
+          }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-API-Key", "value": "{{api_key}}" }],
+            "url": "{{base_url}}/meetings/available?timezone=Europe/Moscow&limit=5"
+          }
+        },
+        {
+          "name": "POST Book Meeting (Atomic, Idempotent)",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('HTTP 201 Created or 200 Replay', () => pm.expect([200, 201]).to.include(pm.response.code));",
+                "pm.test('ok is true', () => pm.expect(pm.response.json().ok).to.eql(true));"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "X-API-Key", "value": "{{api_key}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"idempotency_key\": \"postman-mtg-demo-001\",\n  \"customer_id\": 10,\n  \"slot_id\": {{slot_id}},\n  \"topic\": \"Демонстрация FlowDocs\",\n  \"client_timezone\": \"Europe/Moscow\"\n}"
+            },
+            "url": "{{base_url}}/meetings"
+          }
+        }
+      ]
+    },
+    {
+      "name": "07 — Handoff",
+      "item": [
+        {
+          "name": "POST Create Manager Handoff Ticket",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('HTTP 201 or 200', () => pm.expect([200, 201]).to.include(pm.response.code));",
+                "pm.test('Assigned manager returned', () => pm.expect(pm.response.json().data.manager_name).to.be.a('string'));"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "X-API-Key", "value": "{{api_key}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"idempotency_key\": \"postman-ho-demo-001\",\n  \"customer_id\": 10,\n  \"reason\": \"discount_escalation\",\n  \"priority\": \"high\",\n  \"product_code\": \"FlowDocs\",\n  \"dialog_summary\": \"Клиент запросил скидку 25% на FlowDocs Бизнес (максимум 5%).\",\n  \"collected_data\": { \"employees_count\": 30, \"monthly_operations\": 1500 }\n}"
+            },
+            "url": "{{base_url}}/handoff"
+          }
+        }
+      ]
+    },
+    {
+      "name": "08 — Error Cases",
+      "item": [
+        {
+          "name": "401 Unauthorized (Wrong API Key)",
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": ["pm.test('HTTP 401 Unauthorized', () => pm.response.to.have.status(401));"] }
+          }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-API-Key", "value": "invalid-key" }],
+            "url": "{{base_url}}/products"
+          }
+        },
+        {
+          "name": "400 Validation Error (Invalid Customer ID)",
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": ["pm.test('HTTP 400 Validation Error', () => pm.response.to.have.status(400));"] }
+          }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-API-Key", "value": "{{api_key}}" }],
+            "url": "{{base_url}}/customers/invalid_abc"
+          }
+        },
+        {
+          "name": "404 Not Found (Non-existent Customer)",
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": ["pm.test('HTTP 404 Not Found', () => pm.response.to.have.status(404));"] }
+          }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-API-Key", "value": "{{api_key}}" }],
+            "url": "{{base_url}}/customers/999999"
+          }
+        },
+        {
+          "name": "409 Conflict (Double Booking on Occupied Slot #1)",
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": ["pm.test('HTTP 409 Double Booking Blocked', () => pm.response.to.have.status(409));"] }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "X-API-Key", "value": "{{api_key}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"idempotency_key\": \"postman-double-book-conflict-test\",\n  \"customer_id\": 11,\n  \"slot_id\": 1,\n  \"topic\": \"Проверка защиты от двойного бронирования\"\n}"
+            },
+            "url": "{{base_url}}/meetings"
+          }
+        }
+      ]
+    }
+  ]
+}

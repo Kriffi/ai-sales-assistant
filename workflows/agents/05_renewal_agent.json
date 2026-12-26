@@ -1,0 +1,159 @@
+{
+  "name": "05 — Renewal Agent",
+  "nodes": [
+    {
+      "id": "cb7619a0-12f5-50cd-ac05-7d2d64867465",
+      "name": "Note_Renewal",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        120,
+        40
+      ],
+      "parameters": {
+        "content": "## 05 — Renewal Agent (Продление подписок)\n1. Проверяет изоляцию данных: пользователь видит только свою (или привязанную демо) подписку\n2. Вызывает SQL-функцию flowdesk.calculate_renewal_quote (детерминированный расчёт)\n3. Контролирует max_discount_pct и помечает needs_manager_approval при превышении\n4. Никаких реальных списаний и платежей",
+        "height": 175,
+        "width": 840,
+        "color": 2
+      }
+    },
+    {
+      "id": "66dfe146-7c6d-5145-b494-f5ab1f0912a5",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        160,
+        300
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "d801e2dc-a356-5adc-83d8-751c89c1a0fa",
+      "name": "Calculate Deterministic Renewal Quote",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        440,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH target_sub AS (\n  SELECT s.id\n  FROM flowdesk.subscriptions s\n  JOIN flowdesk.customers c ON c.id = s.customer_id\n  WHERE (\n    ($1::int IS NOT NULL AND s.id = $1::int AND ($2::int IS NULL OR s.customer_id = $2::int OR c.is_synthetic = TRUE))\n    OR ($1::int IS NULL AND $2::int IS NOT NULL AND s.customer_id = $2::int)\n    OR ($1::int IS NULL AND $3::text IS NOT NULL AND UPPER(c.external_code) = UPPER($3::text) AND c.is_synthetic = TRUE)\n  )\n  ORDER BY s.end_date ASC LIMIT 1\n)\nSELECT q.* FROM target_sub ts\nCROSS JOIN LATERAL flowdesk.calculate_renewal_quote(ts.id, $4::varchar, $5::numeric) q;",
+        "options": {
+          "queryReplacement": "={{ [$json.collected_slots?.subscription_id || null, $json.customer_id || null, $json.collected_slots?.customer_code || null, /месяц|month/i.test($json.user_message || '') ? 'month' : 'year', $json.collected_slots?.requested_discount_pct !== undefined ? $json.collected_slots.requested_discount_pct : null] }}"
+        }
+      }
+    },
+    {
+      "id": "4a47a52c-80ad-5ad7-90ad-fad9974224a0",
+      "name": "Build Renewal Offer & Ground Truth",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        740,
+        300
+      ],
+      "parameters": {
+        "jsCode": "\nconst inp = $('Execute Workflow Trigger').first().json || {};\nconst startedAt = Date.now();\nconst q = $input.first().json || {};\n\nlet reply = '';\nlet gt = { allowed_prices: [], max_discount_pct: 0 };\nlet statusText = '';\n\nif (!q || !q.subscription_id) {\n  reply = 'Не удалось найти активную подписку, привязанную к вашему аккаунту.\\n'\n        + 'Для демонстрации расчёта продления вы можете указать код тестового аккаунта (например, **CUST-0015** — истекающая подписка FlowDocs или **CUST-0025** — просроченная подписка), либо я могу сразу соединить вас с менеджером по продлениям.';\n} else {\n  const stMap = { active: 'действует', expiring_soon: 'скоро истекает', expired: 'просрочена' };\n  statusText = stMap[q.current_status] || q.current_status;\n  gt = {\n    allowed_prices: [Number(q.base_price), Number(q.final_price)],\n    max_discount_pct: Number(q.max_allowed_discount_pct || 0),\n    subscription_id: q.subscription_id\n  };\n  const lines = [\n    `Проверил вашу тестовую подписку **#${q.subscription_id}** (${q.company_name}):`,\n    `• Продукт и тариф: **${q.product_code} — «${q.tariff_name}»**`,\n    `• Статус: **${statusText}**, дата окончания: **${String(q.end_date).slice(0, 10)}** (${q.days_until_expiry >= 0 ? 'осталось ' + q.days_until_expiry + ' дн.' : 'просрочена на ' + Math.abs(q.days_until_expiry) + ' дн.'})`,\n    `• Базовая стоимость продления (учебная): **${Number(q.base_price)} ${q.currency}**`,\n    `• Применённая скидка по правилам: **${Number(q.applied_discount_pct)}%** (макс. допустимая: ${Number(q.max_allowed_discount_pct)}%)`,\n    `• **Итого к продлению: ${Number(q.final_price)} ${q.currency}**`,\n    `• Условия: ${q.renewal_rules}`\n  ];\n  if (q.needs_manager_approval) {\n    lines.push('⚠️ Запрошенная вами скидка превышает допустимый лимит тарифа. Могу передать заявку менеджеру по продлениям для индивидуального согласования.');\n  } else {\n    lines.push('Обратите внимание: реальные платежи в демо-режиме не проводятся. Передать заявку менеджеру для выставления счёта или помочь с повышением тарифа?');\n  }\n  reply = lines.join('\\n');\n}\n\nreturn [{\n  json: {\n    request_id: inp.request_id,\n    conversation_id: inp.conversation_id,\n    workflow_name: '05_renewal_agent',\n    agent_name: 'renewal_agent',\n    intent: 'renewal',\n    product: q.product_code || inp.product || null,\n    quote: q.subscription_id ? q : null,\n    draft_response: reply,\n    db_ground_truth: gt,\n    model: 'deterministic',\n    prompt_version: 'v1.0',\n    duration_ms: Math.max(1, Date.now() - startedAt),\n    log_status: 'success',\n    tokens_used: 0,\n    data_source: inp.data_source || 'live'\n  }\n}];\n"
+      }
+    },
+    {
+      "id": "c96866d2-bb98-5596-b530-b8a07559d685",
+      "name": "Log Renewal Execution",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1020,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO flowdesk.agent_logs (\n  request_id, conversation_id, workflow_name, agent_name, intent, product_code,\n  model, prompt_version, started_at, finished_at, duration_ms, status,\n  error_type, tokens_used, handoff_reason, data_source\n) VALUES (\n  $1, NULLIF($2, '')::uuid, $3, $4, $5, $6, $7, $8,\n  NOW() - ($9::int * INTERVAL '1 millisecond'), NOW(), $9::int,\n  $10, $11, $12::int, $13, $14\n) RETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [$json.request_id || 'req-local', $json.conversation_id || '', $json.workflow_name, $json.agent_name, $json.intent || null, $json.product || null, $json.model || 'deterministic', $json.prompt_version || 'v1.0', Math.max(0, Number($json.duration_ms || 1)), $json.log_status || 'success', $json.error_type || null, $json.tokens_used !== undefined ? $json.tokens_used : 0, $json.handoff_reason || null, $json.data_source || 'live'] }}"
+        }
+      }
+    },
+    {
+      "id": "32443e23-561a-5853-9ef5-308c2b814f89",
+      "name": "Return Renewal Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1260,
+        300
+      ],
+      "parameters": {
+        "jsCode": "return [$('Build Renewal Offer & Ground Truth').first()];"
+      }
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Calculate Deterministic Renewal Quote",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Deterministic Renewal Quote": {
+      "main": [
+        [
+          {
+            "node": "Build Renewal Offer & Ground Truth",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Renewal Offer & Ground Truth": {
+      "main": [
+        [
+          {
+            "node": "Log Renewal Execution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Renewal Execution": {
+      "main": [
+        [
+          {
+            "node": "Return Renewal Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "nRy1j1KyqkNYfrae"
+  }
+}

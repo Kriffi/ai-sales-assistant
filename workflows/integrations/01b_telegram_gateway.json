@@ -1,0 +1,232 @@
+{
+  "name": "01b — Telegram Bot Gateway",
+  "nodes": [
+    {
+      "id": "de9d04ff-5988-59fc-9c98-47a3be06560b",
+      "name": "Note_TG",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        120,
+        40
+      ],
+      "parameters": {
+        "content": "## 01b — Telegram Bot Gateway\n1. Telegram Trigger получает сообщения и нажатия inline-кнопок\n2. Передаёт update_id, chat_id, telegram_user_id и текст в 01 — Main Orchestrator\n3. Игнорирует дубликаты update_id (idempotency)\n4. Отправляет ответ с удобной русскоязычной навигацией",
+        "height": 165,
+        "width": 820,
+        "color": 5
+      }
+    },
+    {
+      "id": "97d25e16-b733-5caf-9ee1-c9f1e540a485",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        160,
+        300
+      ],
+      "parameters": {
+        "updates": [
+          "message",
+          "callback_query"
+        ],
+        "additionalFields": {}
+      }
+    },
+    {
+      "id": "2f9b7d1e-c461-5148-9200-433ced0b7d5d",
+      "name": "Normalize Telegram Update",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const u = $input.first().json || {};\nconst msg = u.message || u.callback_query?.message || {};\nconst from = u.message?.from || u.callback_query?.from || {};\nconst text = u.callback_query?.data || u.message?.text || '/start';\nreturn [{ json: {\n  channel: 'telegram',\n  update_id: String(u.update_id || Date.now()),\n  chat_id: String(msg.chat?.id || from.id || ''),\n  telegram_user_id: Number(from.id || 0),\n  message: String(text).trim()\n} }];"
+      }
+    },
+    {
+      "id": "9109ea86-d276-5756-bc04-445c0a61df81",
+      "name": "Call Main Orchestrator Webhook",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.N8N_WEBHOOK_URL || 'http://localhost:5678/').replace(/\\/$/, '') + '/webhook/flowdesk/chat' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.FLOWDESK_CRM_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 28000
+        }
+      }
+    },
+    {
+      "id": "c3cf7d3b-56a5-5f94-b04a-6fe8029edf8b",
+      "name": "Not Duplicate?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        920,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "tg_d1",
+              "leftValue": "={{ Boolean($json.duplicate_ignored) }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "e5ceff08-1fb1-545c-8234-78a6927ab3a4",
+      "name": "Send Telegram Reply",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1160,
+        260
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('Normalize Telegram Update').first().json.chat_id }}",
+        "text": "={{ $json.reply || 'Спасибо за обращение! Напишите /help для списка команд.' }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "📦 Продукты",
+                    "additionalFields": {
+                      "callback_data": "/products"
+                    }
+                  },
+                  {
+                    "text": "💰 Тарифы",
+                    "additionalFields": {
+                      "callback_data": "/tariffs"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "🔄 Продление",
+                    "additionalFields": {
+                      "callback_data": "/renew"
+                    }
+                  },
+                  {
+                    "text": "📅 Встреча",
+                    "additionalFields": {
+                      "callback_data": "/meeting"
+                    }
+                  },
+                  {
+                    "text": "👤 Менеджер",
+                    "additionalFields": {
+                      "callback_data": "/manager"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Normalize Telegram Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Telegram Update": {
+      "main": [
+        [
+          {
+            "node": "Call Main Orchestrator Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Main Orchestrator Webhook": {
+      "main": [
+        [
+          {
+            "node": "Not Duplicate?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Not Duplicate?": {
+      "main": [
+        [
+          {
+            "node": "Send Telegram Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "nRy1j1KyqkNYfrae"
+  }
+}

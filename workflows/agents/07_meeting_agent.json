@@ -1,0 +1,405 @@
+{
+  "name": "07 — Meeting Agent",
+  "nodes": [
+    {
+      "id": "2aa516a6-5b0b-54ca-af20-8870ceeec851",
+      "name": "Note_Meeting",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        120,
+        40
+      ],
+      "parameters": {
+        "content": "## 07 — Meeting Agent (Запись, перенос и отмена встреч)\n1. Загружает свободные слоты с пересчётом в часовой пояс клиента\n2. Определяет действие: list / book / reschedule / cancel\n3. Бронирует через flowdesk.book_meeting_atomic (исключает двойное бронирование — HTTP 409)\n4. Поддерживает перенос и отмену с освобождением старого слота",
+        "height": 175,
+        "width": 880,
+        "color": 5
+      }
+    },
+    {
+      "id": "ba2a3a75-001c-54fd-bf14-215d0c23fbec",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        160,
+        340
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "d805f2fa-9065-546f-a95c-8c3acc0b8268",
+      "name": "Load Open Slots & Existing Meetings",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        440,
+        340
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  COALESCE((\n    SELECT jsonb_agg(row_to_json(s)) FROM (\n      SELECT ms.id AS slot_id, m.full_name AS manager_name,\n             to_char(ms.slot_start AT TIME ZONE $1, 'DD.MM.YYYY HH24:MI') AS local_start,\n             ms.slot_start, ms.slot_end\n      FROM flowdesk.meeting_slots ms\n      JOIN flowdesk.managers m ON m.id = ms.manager_id\n      WHERE ms.is_booked = FALSE AND ms.slot_start > NOW()\n      ORDER BY ms.slot_start ASC LIMIT 5\n    ) s\n  ), '[]'::jsonb) AS open_slots,\n  COALESCE((\n    SELECT jsonb_agg(row_to_json(em)) FROM (\n      SELECT mt.id AS meeting_id, mt.slot_id, mt.topic, mt.status,\n             to_char(mt.scheduled_start AT TIME ZONE $1, 'DD.MM.YYYY HH24:MI') AS local_start,\n             m.full_name AS manager_name\n      FROM flowdesk.meetings mt\n      JOIN flowdesk.managers m ON m.id = mt.manager_id\n      WHERE mt.customer_id = $2::int AND mt.status IN ('scheduled', 'rescheduled')\n      ORDER BY mt.scheduled_start ASC LIMIT 3\n    ) em\n  ), '[]'::jsonb) AS existing_meetings;",
+        "options": {
+          "queryReplacement": "={{ [$json.collected_slots?.timezone || 'Europe/Moscow', $json.customer_id || 0] }}"
+        }
+      }
+    },
+    {
+      "id": "07705555-93db-5e28-9996-d1efe1300de8",
+      "name": "Decide Meeting Action",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        340
+      ],
+      "parameters": {
+        "jsCode": "\nconst inp = $('Execute Workflow Trigger').first().json || {};\nconst db = $input.first().json || {};\nconst startedAt = Date.now();\nconst slots = Array.isArray(db.open_slots) ? db.open_slots : [];\nconst existing = Array.isArray(db.existing_meetings) ? db.existing_meetings : [];\nconst msg = String(inp.user_message || '');\nconst cs = inp.collected_slots || {};\nconst tz = cs.timezone || 'Europe/Moscow';\n\nlet action = 'list';\nif (/отмен(ить|а|яю)/i.test(msg) || cs.meeting_action === 'cancel') {\n  action = 'cancel';\n} else if (/перенес(ти|ём|ем|ите)|перенос/i.test(msg) || cs.meeting_action === 'reschedule') {\n  action = cs.slot_id ? 'reschedule' : 'list_for_reschedule';\n} else if (cs.slot_id && (/подтвержд|запиш|бронир|слот\\s*#?\\d+|да\\b/i.test(msg) || cs.meeting_action === 'confirm')) {\n  action = 'book';\n}\n\nreturn [{\n  json: {\n    ...inp,\n    started_at_ms: startedAt,\n    meeting_action: action,\n    client_timezone: tz,\n    requested_slot_id: cs.slot_id ? Number(cs.slot_id) : null,\n    open_slots: slots,\n    existing_meetings: existing,\n    target_meeting_id: existing[0]?.meeting_id || null,\n    booking_ikey: 'mtg-' + (inp.request_id || inp.conversation_id || Date.now()),\n    topic: 'Онлайн-демонстрация ' + (inp.product || cs.product || 'FlowDesk')\n  }\n}];\n"
+      }
+    },
+    {
+      "id": "a2774ddb-fa96-5418-b850-e8f6fc52fa91",
+      "name": "Route Meeting Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        980,
+        340
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "outputKey": "book",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "m1",
+                    "leftValue": "={{ $json.meeting_action }}",
+                    "rightValue": "book",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "cancel",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "m2",
+                    "leftValue": "={{ $json.meeting_action }}",
+                    "rightValue": "cancel",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "reschedule",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "m3",
+                    "leftValue": "={{ $json.meeting_action }}",
+                    "rightValue": "reschedule",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      }
+    },
+    {
+      "id": "323694de-f304-57b1-b94e-bb2c9890bd01",
+      "name": "Atomic Book Meeting (PG Lock)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1260,
+        180
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM flowdesk.book_meeting_atomic($1, $2::int, $3::int, $4, $5, NULL, NULLIF($6, '')::uuid);",
+        "options": {
+          "queryReplacement": "={{ [$json.booking_ikey, $json.customer_id || 1, $json.requested_slot_id, $json.topic, $json.client_timezone, $json.conversation_id || ''] }}"
+        }
+      }
+    },
+    {
+      "id": "a5c3822c-4942-5943-8b42-83a1c80b7b2f",
+      "name": "Cancel Meeting & Free Slot",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1260,
+        320
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH upd AS (\n  UPDATE flowdesk.meetings SET status = 'cancelled', cancel_reason = 'Отменено клиентом в диалоге', updated_at = NOW()\n  WHERE id = $1::int AND customer_id = $2::int AND status IN ('scheduled', 'rescheduled')\n  RETURNING id, slot_id\n), freed AS (\n  UPDATE flowdesk.meeting_slots SET is_booked = FALSE WHERE id IN (SELECT slot_id FROM upd) RETURNING id\n)\nSELECT (SELECT id FROM upd) AS cancelled_meeting_id, (SELECT id FROM freed) AS freed_slot_id;",
+        "options": {
+          "queryReplacement": "={{ [$json.target_meeting_id || 0, $json.customer_id || 0] }}"
+        }
+      }
+    },
+    {
+      "id": "9d3384a4-3fa2-5195-a5e4-4dbb174f7070",
+      "name": "Reschedule Meeting Atomically",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1260,
+        460
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH cancel_old AS (\n  UPDATE flowdesk.meetings SET status = 'cancelled', cancel_reason = 'Перенесено на новый слот', updated_at = NOW()\n  WHERE id = $1::int AND customer_id = $2::int AND status IN ('scheduled', 'rescheduled')\n  RETURNING slot_id\n), free_old AS (\n  UPDATE flowdesk.meeting_slots SET is_booked = FALSE WHERE id IN (SELECT slot_id FROM cancel_old)\n)\nSELECT * FROM flowdesk.book_meeting_atomic($3, $2::int, $4::int, $5, $6, NULL, NULLIF($7, '')::uuid);",
+        "options": {
+          "queryReplacement": "={{ [$json.target_meeting_id || 0, $json.customer_id || 1, $json.booking_ikey, $json.requested_slot_id, $json.topic, $json.client_timezone, $json.conversation_id || ''] }}"
+        }
+      }
+    },
+    {
+      "id": "6fe2745d-5c28-5a15-a433-e6b9a0314e5e",
+      "name": "Format Meeting Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1560,
+        340
+      ],
+      "parameters": {
+        "jsCode": "\nconst ctx = $('Decide Meeting Action').first().json;\nconst opRes = $input.first().json || {};\nconst tz = ctx.client_timezone;\nconst slotsList = ctx.open_slots.map(s => `• Слот #${s.slot_id}: **${s.local_start}** (${tz}) — ${s.manager_name}`).join('\\n');\n\nlet reply = '';\nif (ctx.meeting_action === 'book' || ctx.meeting_action === 'reschedule') {\n  if (opRes.ok) {\n    reply = `✅ ${ctx.meeting_action === 'reschedule' ? 'Встреча успешно перенесена' : 'Тестовая встреча успешно забронирована'}!\\n`\n          + `• Номер встречи: **#${opRes.meeting_id}**\\n`\n          + `• Менеджер: ${opRes.manager_name}\\n`\n          + `• Часовой пояс: ${tz}\\n`\n          + `• Тема: ${ctx.topic}\\n`\n          + 'Если планы изменятся, вы всегда можете перенести или отменить встречу здесь.';\n  } else {\n    reply = `⚠️ ${opRes.message || 'Выбранный слот уже занят.'}\\n\\nБлижайшие свободные слоты (${tz}):\\n${slotsList || 'Свободных слотов на ближайшие дни пока нет — могу соединить с менеджером.'}\\n\\nНапишите номер слота (например, «Подтверждаю слот #10»), чтобы записаться.`;\n  }\n} else if (ctx.meeting_action === 'cancel') {\n  if (opRes.cancelled_meeting_id) {\n    reply = `✅ Встреча **#${opRes.cancelled_meeting_id}** отменена, интервал снова освобождён. Если захотите выбрать новое время, просто напишите!`;\n  } else {\n    reply = 'У вас сейчас нет активных запланированных встреч для отмены. Если нужно записаться на новую демонстрацию, я могу показать свободные слоты.';\n  }\n} else {\n  const existingNote = ctx.existing_meetings.length\n    ? `У вас уже есть запланированная встреча #${ctx.existing_meetings[0].meeting_id} на ${ctx.existing_meetings[0].local_start} (${tz}).\\n\\n`\n    : '';\n  reply = existingNote\n        + `Доступные слоты на бесплатную 30-минутную онлайн-демонстрацию FlowDesk (часовой пояс **${tz}**):\\n`\n        + (slotsList || 'Свободных слотов временно нет.')\n        + '\\n\\nНапишите номер подходящего слота для подтверждения (например: «Подтверждаю слот #' + (ctx.open_slots[0]?.slot_id || 7) + '») или уточните ваш часовой пояс.';\n}\n\nreturn [{\n  json: {\n    request_id: ctx.request_id,\n    conversation_id: ctx.conversation_id,\n    workflow_name: '07_meeting_agent',\n    agent_name: 'meeting_agent',\n    intent: 'meeting',\n    product: ctx.product || null,\n    meeting_action: ctx.meeting_action,\n    booking_ok: opRes.ok !== undefined ? Boolean(opRes.ok) : null,\n    booking_status_code: opRes.status_code || null,\n    draft_response: reply,\n    db_ground_truth: { allowed_prices: [], max_discount_pct: 15, open_slot_ids: ctx.open_slots.map(s => s.slot_id) },\n    model: 'deterministic',\n    prompt_version: 'v1.0',\n    duration_ms: Math.max(1, Date.now() - Number(ctx.started_at_ms || Date.now())),\n    log_status: 'success',\n    tokens_used: 0,\n    data_source: ctx.data_source || 'live'\n  }\n}];\n"
+      }
+    },
+    {
+      "id": "5b758c0a-aec2-5b2d-86ca-c2e28e5f0688",
+      "name": "Log Meeting Execution",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1820,
+        340
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO flowdesk.agent_logs (\n  request_id, conversation_id, workflow_name, agent_name, intent, product_code,\n  model, prompt_version, started_at, finished_at, duration_ms, status,\n  error_type, tokens_used, handoff_reason, data_source\n) VALUES (\n  $1, NULLIF($2, '')::uuid, $3, $4, $5, $6, $7, $8,\n  NOW() - ($9::int * INTERVAL '1 millisecond'), NOW(), $9::int,\n  $10, $11, $12::int, $13, $14\n) RETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [$json.request_id || 'req-local', $json.conversation_id || '', $json.workflow_name, $json.agent_name, $json.intent || null, $json.product || null, $json.model || 'deterministic', $json.prompt_version || 'v1.0', Math.max(0, Number($json.duration_ms || 1)), $json.log_status || 'success', $json.error_type || null, $json.tokens_used !== undefined ? $json.tokens_used : 0, $json.handoff_reason || null, $json.data_source || 'live'] }}"
+        }
+      }
+    },
+    {
+      "id": "67a4cd9c-ff6e-5195-9ab9-29277b718bc6",
+      "name": "Return Meeting Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2060,
+        340
+      ],
+      "parameters": {
+        "jsCode": "return [$('Format Meeting Reply').first()];"
+      }
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Load Open Slots & Existing Meetings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Open Slots & Existing Meetings": {
+      "main": [
+        [
+          {
+            "node": "Decide Meeting Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide Meeting Action": {
+      "main": [
+        [
+          {
+            "node": "Route Meeting Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Meeting Action": {
+      "main": [
+        [
+          {
+            "node": "Atomic Book Meeting (PG Lock)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Cancel Meeting & Free Slot",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reschedule Meeting Atomically",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Meeting Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Atomic Book Meeting (PG Lock)": {
+      "main": [
+        [
+          {
+            "node": "Format Meeting Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cancel Meeting & Free Slot": {
+      "main": [
+        [
+          {
+            "node": "Format Meeting Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reschedule Meeting Atomically": {
+      "main": [
+        [
+          {
+            "node": "Format Meeting Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Meeting Reply": {
+      "main": [
+        [
+          {
+            "node": "Log Meeting Execution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Meeting Execution": {
+      "main": [
+        [
+          {
+            "node": "Return Meeting Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "nRy1j1KyqkNYfrae"
+  }
+}

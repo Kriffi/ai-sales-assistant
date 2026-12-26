@@ -1,0 +1,1803 @@
+{
+  "name": "10 — FlowDesk Internal CRM REST API",
+  "nodes": [
+    {
+      "id": "cef85a59-bf37-58e9-b7a5-c2a90b8379d9",
+      "name": "Note_CRM_Header",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        120,
+        20
+      ],
+      "parameters": {
+        "content": "## 10 — FlowDesk Internal CRM REST API (9 Endpoints)\nРеализация учебной CRM через n8n Webhooks + PostgreSQL.\nРаботает одинаково локально (localhost:5678) и в облаке Render без второго сервиса.\n- Авторизация: заголовок `X-API-Key`\n- Параметризованные SQL-запросы (защита от SQL-инъекций)\n- Идемпотентность для POST /leads, /meetings, /handoff\n- Защита от двойного бронирования (HTTP 409)",
+        "height": 175,
+        "width": 960,
+        "color": 5
+      }
+    },
+    {
+      "id": "9247ae7e-c960-57d9-86c1-3ce75cd84310",
+      "name": "Note_CRM_Read",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        120,
+        210
+      ],
+      "parameters": {
+        "content": "### Группа READ (GET): Customers, Products, Tariffs, Subscriptions, Slots",
+        "height": 70,
+        "width": 420,
+        "color": 4
+      }
+    },
+    {
+      "id": "ed6f0490-72e9-555c-83ea-e37e6de9e022",
+      "name": "Note_CRM_Write",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        120,
+        1010
+      ],
+      "parameters": {
+        "content": "### Группа WRITE (POST / PATCH): Leads, Meetings, Handoff + Idempotency",
+        "height": 70,
+        "width": 460,
+        "color": 2
+      }
+    },
+    {
+      "id": "149a198e-b1f1-556d-8f42-c420ed9bb88d",
+      "name": "GET /customers/:id",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "webhookId": "api",
+      "position": [
+        160,
+        310
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "customers/:id",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "72cdd0e7-9d97-5d13-837c-2d06fcbfd490",
+      "name": "Auth & Validate (get_customer)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        310
+      ],
+      "parameters": {
+        "jsCode": "const req = $input.first().json;\nconst headers = req.headers || {};\nconst providedKey = headers['x-api-key'] || headers['X-API-Key'] || '';\nconst expectedKey = $env.FLOWDESK_CRM_API_KEY || '';\nif (!expectedKey || providedKey !== expectedKey) {\n  return [{ json: { _valid: false, _status: 401, _body: { ok: false, error: 'unauthorized', message: 'Invalid or missing X-API-Key header' } } }];\n}\nconst params = req.params || {};\nconst query = req.query || {};\nconst body = req.body || {};\nconst rawId = String(params.id || '').trim();\nif (!rawId || (!/^\\d+$/.test(rawId) && !/^CUST-\\d{4}$/i.test(rawId))) {\n  return [{ json: { _valid: false, _status: 400, _body: { ok: false, error: 'validation_error', message: 'Customer id must be numeric or CUST-XXXX' } } }];\n}\nreturn [{ json: { _valid: true, lookup: rawId.toUpperCase() } }];"
+      }
+    },
+    {
+      "id": "bd86301c-555f-54cf-ac14-83011e42a41d",
+      "name": "Valid? (get_customer)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        310
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond_get_customer",
+              "leftValue": "={{ $json._valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "b15e0fbd-dbd4-5fc3-add0-39db6967cafc",
+      "name": "PG /customers/:id",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        940,
+        270
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT id, external_code, company_name, contact_name, email, phone, company_size, employees_count, industry, timezone, is_synthetic\nFROM flowdesk.customers\nWHERE id::text = $1 OR UPPER(external_code) = $1\nLIMIT 1;",
+        "options": {
+          "queryReplacement": "={{ [$json.lookup] }}"
+        }
+      }
+    },
+    {
+      "id": "79edf521-ff09-58e7-9aad-a7790c25ee94",
+      "name": "Format Response (get_customer)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        270
+      ],
+      "parameters": {
+        "jsCode": "const rows = $input.all().map(i => i.json).filter(r => r && r.id);\nif (!rows.length) return [{ json: { _status: 404, _body: { ok: false, error: 'not_found', message: 'Customer not found' } } }];\nreturn [{ json: { _status: 200, _body: { ok: true, data: rows[0] } } }];"
+      }
+    },
+    {
+      "id": "1799eda1-f779-57af-86eb-4a2c5568850f",
+      "name": "Respond OK (get_customer)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1460,
+        270
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json._body }}",
+        "options": {
+          "responseCode": "={{ $json._status || 200 }}"
+        }
+      }
+    },
+    {
+      "id": "550457e7-5a7f-50b9-a691-f088d83d4297",
+      "name": "Respond Error (get_customer)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        940,
+        370
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json._body }}",
+        "options": {
+          "responseCode": "={{ $json._status || 400 }}"
+        }
+      }
+    },
+    {
+      "id": "ee6d3d83-da2a-5913-8fd4-939c6b90c0bb",
+      "name": "GET /products",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "webhookId": "1a683317-2581-586b-abe3-9b18d7d52138",
+      "position": [
+        160,
+        470
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "api/products",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "7f9e275d-0721-5e88-b76f-2bf1ab79dec4",
+      "name": "Auth & Validate (get_products)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        470
+      ],
+      "parameters": {
+        "jsCode": "const req = $input.first().json;\nconst headers = req.headers || {};\nconst providedKey = headers['x-api-key'] || headers['X-API-Key'] || '';\nconst expectedKey = $env.FLOWDESK_CRM_API_KEY || '';\nif (!expectedKey || providedKey !== expectedKey) {\n  return [{ json: { _valid: false, _status: 401, _body: { ok: false, error: 'unauthorized', message: 'Invalid or missing X-API-Key header' } } }];\n}\nconst params = req.params || {};\nconst query = req.query || {};\nconst body = req.body || {};\nreturn [{ json: { _valid: true } }];"
+      }
+    },
+    {
+      "id": "6d18a6a7-3d55-552b-8f69-87ca1bc7415b",
+      "name": "Valid? (get_products)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        470
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond_get_products",
+              "leftValue": "={{ $json._valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "fde11d56-6433-5535-b5b0-a3af65655bc0",
+      "name": "PG /products",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        940,
+        430
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT id, code, name, category, short_description, full_description\nFROM flowdesk.products WHERE is_active = TRUE ORDER BY id ASC;",
+        "options": {}
+      }
+    },
+    {
+      "id": "62245de5-fca6-5164-a8af-5596c51691be",
+      "name": "Format Response (get_products)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        430
+      ],
+      "parameters": {
+        "jsCode": "const rows = $input.all().map(i => i.json).filter(r => r && r.id);\nreturn [{ json: { _status: 200, _body: { ok: true, count: rows.length, data: rows } } }];"
+      }
+    },
+    {
+      "id": "13677ca6-2450-5f6e-8fc4-aada1574f690",
+      "name": "Respond OK (get_products)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1460,
+        430
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json._body }}",
+        "options": {
+          "responseCode": "={{ $json._status || 200 }}"
+        }
+      }
+    },
+    {
+      "id": "1b11fc56-3efe-591d-9750-2d3ab5aa6b2b",
+      "name": "Respond Error (get_products)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        940,
+        530
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json._body }}",
+        "options": {
+          "responseCode": "={{ $json._status || 400 }}"
+        }
+      }
+    },
+    {
+      "id": "40813610-f989-5326-968f-e7ce35eaa22a",
+      "name": "GET /tariffs",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "webhookId": "f726a773-f3b0-5a8a-b651-3df01e97c3c0",
+      "position": [
+        160,
+        630
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "api/tariffs",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "14d4edc2-c6d5-566f-a305-e51174b27706",
+      "name": "Auth & Validate (get_tariffs)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        630
+      ],
+      "parameters": {
+        "jsCode": "const req = $input.first().json;\nconst headers = req.headers || {};\nconst providedKey = headers['x-api-key'] || headers['X-API-Key'] || '';\nconst expectedKey = $env.FLOWDESK_CRM_API_KEY || '';\nif (!expectedKey || providedKey !== expectedKey) {\n  return [{ json: { _valid: false, _status: 401, _body: { ok: false, error: 'unauthorized', message: 'Invalid or missing X-API-Key header' } } }];\n}\nconst params = req.params || {};\nconst query = req.query || {};\nconst body = req.body || {};\nconst product = (query.product || '').trim() || null;\nconst emp = query.employees ? Number(query.employees) : null;\nconst ops = query.operations ? Number(query.operations) : null;\nif ((emp !== null && (!Number.isFinite(emp) || emp <= 0)) || (ops !== null && (!Number.isFinite(ops) || ops < 0))) {\n  return [{ json: { _valid: false, _status: 400, _body: { ok: false, error: 'validation_error', message: 'employees and operations must be positive numbers' } } }];\n}\nreturn [{ json: { _valid: true, product, employees: emp, operations: ops } }];"
+      }
+    },
+    {
+      "id": "dcffb3d5-584f-5ac6-a51c-51de98dbf26f",
+      "name": "Valid? (get_tariffs)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        630
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond_get_tariffs",
+              "leftValue": "={{ $json._valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "9997e071-8793-5a67-abc6-8ff0b9e82419",
+      "name": "PG /tariffs",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        940,
+        590
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT tariff_id, product_code, product_name, tariff_code, tariff_name, description,\n       price_monthly, price_yearly, currency, max_employees, max_operations, features,\n       renewal_rules, max_discount_pct, valid_from, valid_to, is_demo_pricing\nFROM flowdesk.v_active_tariffs\nWHERE ($1::text IS NULL OR LOWER(product_code) = LOWER($1))\n  AND ($2::int IS NULL OR max_employees >= $2)\n  AND ($3::int IS NULL OR max_operations >= $3)\nORDER BY product_code ASC, price_monthly ASC;",
+        "options": {
+          "queryReplacement": "={{ [$json.product, $json.employees, $json.operations] }}"
+        }
+      }
+    },
+    {
+      "id": "b9db2087-b88f-56d2-a82b-bf6b92869c0a",
+      "name": "Format Response (get_tariffs)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        590
+      ],
+      "parameters": {
+        "jsCode": "const rows = $input.all().map(i => i.json).filter(r => r && r.tariff_id);\nreturn [{ json: { _status: 200, _body: { ok: true, count: rows.length, data: rows } } }];"
+      }
+    },
+    {
+      "id": "cfe65fe6-fa56-5e92-af80-c575395f72f5",
+      "name": "Respond OK (get_tariffs)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1460,
+        590
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json._body }}",
+        "options": {
+          "responseCode": "={{ $json._status || 200 }}"
+        }
+      }
+    },
+    {
+      "id": "7fdf3ca5-62fd-5520-99e3-c3536f894832",
+      "name": "Respond Error (get_tariffs)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        940,
+        690
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json._body }}",
+        "options": {
+          "responseCode": "={{ $json._status || 400 }}"
+        }
+      }
+    },
+    {
+      "id": "94a19323-0cc7-5606-81d2-66a6bca1115f",
+      "name": "GET /subscriptions/:id",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "webhookId": "api",
+      "position": [
+        160,
+        790
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "subscriptions/:id",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "0f2c4f21-f551-51b4-9ccd-f27bb17435a6",
+      "name": "Auth & Validate (get_sub)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        790
+      ],
+      "parameters": {
+        "jsCode": "const req = $input.first().json;\nconst headers = req.headers || {};\nconst providedKey = headers['x-api-key'] || headers['X-API-Key'] || '';\nconst expectedKey = $env.FLOWDESK_CRM_API_KEY || '';\nif (!expectedKey || providedKey !== expectedKey) {\n  return [{ json: { _valid: false, _status: 401, _body: { ok: false, error: 'unauthorized', message: 'Invalid or missing X-API-Key header' } } }];\n}\nconst params = req.params || {};\nconst query = req.query || {};\nconst body = req.body || {};\nconst subId = Number(params.id);\nif (!Number.isInteger(subId) || subId <= 0) {\n  return [{ json: { _valid: false, _status: 400, _body: { ok: false, error: 'validation_error', message: 'Subscription id must be a positive integer' } } }];\n}\nconst period = (query.period === 'month' || query.period === 'year') ? query.period : 'year';\nconst disc = query.discount_pct !== undefined && query.discount_pct !== '' ? Number(query.discount_pct) : null;\nreturn [{ json: { _valid: true, sub_id: subId, period, discount_pct: disc } }];"
+      }
+    },
+    {
+      "id": "17a0f994-35da-599a-aae9-84718cc8b44a",
+      "name": "Valid? (get_sub)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        790
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond_get_sub",
+              "leftValue": "={{ $json._valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "1db682cf-7660-57f5-8f02-6cdff5d706af",
+      "name": "PG /subscriptions/:id",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        940,
+        750
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM flowdesk.calculate_renewal_quote($1::int, $2::varchar, $3::numeric);",
+        "options": {
+          "queryReplacement": "={{ [$json.sub_id, $json.period, $json.discount_pct] }}"
+        }
+      }
+    },
+    {
+      "id": "4eac7eba-4595-58c7-8866-cc8bb3b1c0c0",
+      "name": "Format Response (get_sub)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        750
+      ],
+      "parameters": {
+        "jsCode": "const rows = $input.all().map(i => i.json).filter(r => r && r.subscription_id);\nif (!rows.length) return [{ json: { _status: 404, _body: { ok: false, error: 'not_found', message: 'Subscription not found' } } }];\nreturn [{ json: { _status: 200, _body: { ok: true, data: rows[0] } } }];"
+      }
+    },
+    {
+      "id": "5dcff2ca-08c8-5c9d-9e28-0e680483f590",
+      "name": "Respond OK (get_sub)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1460,
+        750
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json._body }}",
+        "options": {
+          "responseCode": "={{ $json._status || 200 }}"
+        }
+      }
+    },
+    {
+      "id": "ebdad854-6a4d-5615-bf7f-c645785a5982",
+      "name": "Respond Error (get_sub)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        940,
+        850
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json._body }}",
+        "options": {
+          "responseCode": "={{ $json._status || 400 }}"
+        }
+      }
+    },
+    {
+      "id": "30558bb7-4099-52be-82c7-5a0d4e8c57cd",
+      "name": "GET /meetings/available",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "webhookId": "330df20e-ccff-586f-8929-cfba964390ff",
+      "position": [
+        160,
+        950
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "api/meetings/available",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "61680936-52f5-516e-a7d0-529736192b70",
+      "name": "Auth & Validate (get_slots)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        950
+      ],
+      "parameters": {
+        "jsCode": "const req = $input.first().json;\nconst headers = req.headers || {};\nconst providedKey = headers['x-api-key'] || headers['X-API-Key'] || '';\nconst expectedKey = $env.FLOWDESK_CRM_API_KEY || '';\nif (!expectedKey || providedKey !== expectedKey) {\n  return [{ json: { _valid: false, _status: 401, _body: { ok: false, error: 'unauthorized', message: 'Invalid or missing X-API-Key header' } } }];\n}\nconst params = req.params || {};\nconst query = req.query || {};\nconst body = req.body || {};\nconst lim = Math.min(Math.max(Number(query.limit || 10), 1), 30);\nconst tz = (query.timezone || 'Europe/Moscow').trim();\nreturn [{ json: { _valid: true, limit: lim, timezone: tz } }];"
+      }
+    },
+    {
+      "id": "384753e5-8ae6-55a8-b65f-b93a3d7725ba",
+      "name": "Valid? (get_slots)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        950
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond_get_slots",
+              "leftValue": "={{ $json._valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "27affb3a-5647-532a-991f-11f946cbda4c",
+      "name": "PG /meetings/available",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        940,
+        910
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT ms.id AS slot_id, m.full_name AS manager_name, m.specialization,\n       ms.slot_start, ms.slot_end, ms.timezone,\n       to_char(ms.slot_start AT TIME ZONE $2, 'YYYY-MM-DD HH24:MI') AS local_start\nFROM flowdesk.meeting_slots ms\nJOIN flowdesk.managers m ON m.id = ms.manager_id\nWHERE ms.is_booked = FALSE AND ms.slot_start > NOW()\nORDER BY ms.slot_start ASC\nLIMIT $1::int;",
+        "options": {
+          "queryReplacement": "={{ [$json.limit, $json.timezone] }}"
+        }
+      }
+    },
+    {
+      "id": "8765080c-9d59-5c5f-81d2-88aa86749ee1",
+      "name": "Format Response (get_slots)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        910
+      ],
+      "parameters": {
+        "jsCode": "const rows = $input.all().map(i => i.json).filter(r => r && r.slot_id);\nreturn [{ json: { _status: 200, _body: { ok: true, count: rows.length, data: rows } } }];"
+      }
+    },
+    {
+      "id": "248a2cd5-bc24-57ae-8be3-b4d9036faa7a",
+      "name": "Respond OK (get_slots)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1460,
+        910
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json._body }}",
+        "options": {
+          "responseCode": "={{ $json._status || 200 }}"
+        }
+      }
+    },
+    {
+      "id": "397feb73-2bd9-5f04-92a1-0fa03f12a96e",
+      "name": "Respond Error (get_slots)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        940,
+        1010
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json._body }}",
+        "options": {
+          "responseCode": "={{ $json._status || 400 }}"
+        }
+      }
+    },
+    {
+      "id": "8c3ed1f5-e62e-56a5-856d-36fddb4f29a2",
+      "name": "POST /leads",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "webhookId": "bf92c619-f0fa-5887-b7f0-162a32be7751",
+      "position": [
+        160,
+        1120
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "api/leads",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "635de075-5180-5683-bf36-986bd0a3f7a7",
+      "name": "Auth & Validate (post_leads)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        1120
+      ],
+      "parameters": {
+        "jsCode": "const req = $input.first().json;\nconst headers = req.headers || {};\nconst providedKey = headers['x-api-key'] || headers['X-API-Key'] || '';\nconst expectedKey = $env.FLOWDESK_CRM_API_KEY || '';\nif (!expectedKey || providedKey !== expectedKey) {\n  return [{ json: { _valid: false, _status: 401, _body: { ok: false, error: 'unauthorized', message: 'Invalid or missing X-API-Key header' } } }];\n}\nconst params = req.params || {};\nconst query = req.query || {};\nconst body = req.body || {};\nconst customerId = Number(body.customer_id);\nif (!Number.isInteger(customerId) || customerId <= 0) {\n  return [{ json: { _valid: false, _status: 400, _body: { ok: false, error: 'validation_error', message: 'customer_id (positive int) is required' } } }];\n}\nconst ikey = String(body.idempotency_key || headers['idempotency-key'] || '').trim() || null;\nreturn [{ json: {\n  _valid: true, idempotency_key: ikey, customer_id: customerId,\n  product_code: body.product_code || null, tariff_code: body.tariff_code || null,\n  stage: body.stage || 'new', company_size: body.company_size || null,\n  employees_count: body.employees_count ? Number(body.employees_count) : null,\n  monthly_operations: body.monthly_operations !== undefined && body.monthly_operations !== null ? Number(body.monthly_operations) : null,\n  timeline: body.timeline || null, need_summary: body.need_summary || null,\n  qualification_score: Math.min(Math.max(Number(body.qualification_score || 0), 0), 100),\n  source: body.source || 'crm_rest_api'\n} }];"
+      }
+    },
+    {
+      "id": "b302f166-365b-5681-8b18-7e38325dd099",
+      "name": "Valid? (post_leads)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        1120
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond_post_leads",
+              "leftValue": "={{ $json._valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "5f8d75ff-7ee4-58eb-ae84-e26680976293",
+      "name": "PG /leads",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        940,
+        1080
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH ins AS (\n  INSERT INTO flowdesk.leads (\n    idempotency_key, customer_id, product_id, recommended_tariff_id, stage, company_size,\n    employees_count, monthly_operations, timeline, need_summary, qualification_score, estimated_mrr, source\n  )\n  SELECT $1, $2::int,\n         (SELECT id FROM flowdesk.products WHERE LOWER(code) = LOWER($3)),\n         (SELECT id FROM flowdesk.tariffs WHERE LOWER(code) = LOWER($4)),\n         $5, $6, $7::int, $8::int, $9, $10, $11::int,\n         (SELECT price_monthly FROM flowdesk.tariffs WHERE LOWER(code) = LOWER($4)), $12\n  ON CONFLICT (idempotency_key) DO NOTHING\n  RETURNING id, idempotency_key, customer_id, stage, qualification_score, estimated_mrr, created_at, TRUE AS created_new\n)\nSELECT * FROM ins\nUNION ALL\nSELECT id, idempotency_key, customer_id, stage, qualification_score, estimated_mrr, created_at, FALSE AS created_new\nFROM flowdesk.leads WHERE idempotency_key = $1 AND NOT EXISTS (SELECT 1 FROM ins)\nLIMIT 1;",
+        "options": {
+          "queryReplacement": "={{ [$json.idempotency_key, $json.customer_id, $json.product_code, $json.tariff_code, $json.stage, $json.company_size, $json.employees_count, $json.monthly_operations, $json.timeline, $json.need_summary, $json.qualification_score, $json.source] }}"
+        }
+      }
+    },
+    {
+      "id": "6e0c1b2c-f5b2-5dcd-b35b-97a815ab2590",
+      "name": "Format Response (post_leads)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        1080
+      ],
+      "parameters": {
+        "jsCode": "const rows = $input.all().map(i => i.json).filter(r => r && r.id);\nif (!rows.length) return [{ json: { _status: 400, _body: { ok: false, error: 'create_failed', message: 'Could not create lead (check customer_id)' } } }];\nconst r = rows[0];\nreturn [{ json: { _status: r.created_new ? 201 : 200, _body: { ok: true, idempotent_replay: !r.created_new, data: r } } }];"
+      }
+    },
+    {
+      "id": "5e332b9d-4858-5a0a-b0bd-aceb801aca50",
+      "name": "Respond OK (post_leads)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1460,
+        1080
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json._body }}",
+        "options": {
+          "responseCode": "={{ $json._status || 200 }}"
+        }
+      }
+    },
+    {
+      "id": "31d36624-3cc8-54a4-a6e6-3ec6a827ab9e",
+      "name": "Respond Error (post_leads)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        940,
+        1180
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json._body }}",
+        "options": {
+          "responseCode": "={{ $json._status || 400 }}"
+        }
+      }
+    },
+    {
+      "id": "84f20582-b882-5542-8c8e-5dda8d4980f4",
+      "name": "PATCH /leads/:id",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "webhookId": "api",
+      "position": [
+        160,
+        1280
+      ],
+      "parameters": {
+        "httpMethod": "PATCH",
+        "path": "leads/:id",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "68261d8b-7534-5630-8e05-483c092f7229",
+      "name": "Auth & Validate (patch_leads)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        1280
+      ],
+      "parameters": {
+        "jsCode": "const req = $input.first().json;\nconst headers = req.headers || {};\nconst providedKey = headers['x-api-key'] || headers['X-API-Key'] || '';\nconst expectedKey = $env.FLOWDESK_CRM_API_KEY || '';\nif (!expectedKey || providedKey !== expectedKey) {\n  return [{ json: { _valid: false, _status: 401, _body: { ok: false, error: 'unauthorized', message: 'Invalid or missing X-API-Key header' } } }];\n}\nconst params = req.params || {};\nconst query = req.query || {};\nconst body = req.body || {};\nconst leadId = Number(params.id);\nif (!Number.isInteger(leadId) || leadId <= 0) {\n  return [{ json: { _valid: false, _status: 400, _body: { ok: false, error: 'validation_error', message: 'Lead id must be a positive integer' } } }];\n}\nconst allowedStages = ['new','qualifying','qualified','proposal_sent','meeting_scheduled','handoff','won','lost'];\nif (body.stage && !allowedStages.includes(body.stage)) {\n  return [{ json: { _valid: false, _status: 400, _body: { ok: false, error: 'validation_error', message: 'Invalid lead stage' } } }];\n}\nreturn [{ json: {\n  _valid: true, lead_id: leadId, stage: body.stage || null,\n  employees_count: body.employees_count ? Number(body.employees_count) : null,\n  monthly_operations: body.monthly_operations !== undefined ? Number(body.monthly_operations) : null,\n  timeline: body.timeline || null, need_summary: body.need_summary || null,\n  qualification_score: body.qualification_score !== undefined ? Number(body.qualification_score) : null,\n  tariff_code: body.tariff_code || null\n} }];"
+      }
+    },
+    {
+      "id": "8607ea48-3a78-5183-9acb-8cb96d2cd6ac",
+      "name": "Valid? (patch_leads)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        1280
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond_patch_leads",
+              "leftValue": "={{ $json._valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "9eb3a82b-370c-5532-8089-dfa55269f4cc",
+      "name": "PG /leads/:id",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        940,
+        1240
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE flowdesk.leads SET\n  stage = COALESCE($2, stage),\n  employees_count = COALESCE($3::int, employees_count),\n  monthly_operations = COALESCE($4::int, monthly_operations),\n  timeline = COALESCE($5, timeline),\n  need_summary = COALESCE($6, need_summary),\n  qualification_score = COALESCE($7::int, qualification_score),\n  recommended_tariff_id = COALESCE((SELECT id FROM flowdesk.tariffs WHERE LOWER(code) = LOWER($8)), recommended_tariff_id),\n  updated_at = NOW()\nWHERE id = $1::int\nRETURNING id, customer_id, stage, employees_count, monthly_operations, timeline, qualification_score, updated_at;",
+        "options": {
+          "queryReplacement": "={{ [$json.lead_id, $json.stage, $json.employees_count, $json.monthly_operations, $json.timeline, $json.need_summary, $json.qualification_score, $json.tariff_code] }}"
+        }
+      }
+    },
+    {
+      "id": "d40fb65b-63f1-5529-a10e-7c65ab8ef9fd",
+      "name": "Format Response (patch_leads)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        1240
+      ],
+      "parameters": {
+        "jsCode": "const rows = $input.all().map(i => i.json).filter(r => r && r.id);\nif (!rows.length) return [{ json: { _status: 404, _body: { ok: false, error: 'not_found', message: 'Lead not found' } } }];\nreturn [{ json: { _status: 200, _body: { ok: true, data: rows[0] } } }];"
+      }
+    },
+    {
+      "id": "76cbd8bf-8fda-5452-8e5a-eb258263763d",
+      "name": "Respond OK (patch_leads)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1460,
+        1240
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json._body }}",
+        "options": {
+          "responseCode": "={{ $json._status || 200 }}"
+        }
+      }
+    },
+    {
+      "id": "78ce253a-6153-51a5-94c6-f5d2466b0783",
+      "name": "Respond Error (patch_leads)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        940,
+        1340
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json._body }}",
+        "options": {
+          "responseCode": "={{ $json._status || 400 }}"
+        }
+      }
+    },
+    {
+      "id": "4393258a-49b3-51ab-b552-bd3f7171b4df",
+      "name": "POST /meetings",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "webhookId": "f2952b8f-cc05-5ba7-9936-bcd7fdfd5b1a",
+      "position": [
+        160,
+        1440
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "api/meetings",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "a60d53ec-ca90-56aa-8177-341122c121b7",
+      "name": "Auth & Validate (post_meetings)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        1440
+      ],
+      "parameters": {
+        "jsCode": "const req = $input.first().json;\nconst headers = req.headers || {};\nconst providedKey = headers['x-api-key'] || headers['X-API-Key'] || '';\nconst expectedKey = $env.FLOWDESK_CRM_API_KEY || '';\nif (!expectedKey || providedKey !== expectedKey) {\n  return [{ json: { _valid: false, _status: 401, _body: { ok: false, error: 'unauthorized', message: 'Invalid or missing X-API-Key header' } } }];\n}\nconst params = req.params || {};\nconst query = req.query || {};\nconst body = req.body || {};\nconst customerId = Number(body.customer_id);\nconst slotId = Number(body.slot_id);\nconst topic = String(body.topic || '').trim();\nif (!Number.isInteger(customerId) || !Number.isInteger(slotId) || !topic) {\n  return [{ json: { _valid: false, _status: 400, _body: { ok: false, error: 'validation_error', message: 'customer_id, slot_id and topic are required' } } }];\n}\nconst ikey = String(body.idempotency_key || headers['idempotency-key'] || '').trim() || null;\nreturn [{ json: {\n  _valid: true, idempotency_key: ikey, customer_id: customerId, slot_id: slotId,\n  topic: topic.slice(0, 200), timezone: body.client_timezone || 'Europe/Moscow',\n  lead_id: body.lead_id ? Number(body.lead_id) : null\n} }];"
+      }
+    },
+    {
+      "id": "a3136330-464a-5257-a8bd-a12b8455c81d",
+      "name": "Valid? (post_meetings)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        1440
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond_post_meetings",
+              "leftValue": "={{ $json._valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "68cbc60b-2160-572b-b8f0-8c46bbb8e498",
+      "name": "PG /meetings",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        940,
+        1400
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM flowdesk.book_meeting_atomic($1, $2::int, $3::int, $4, $5, $6::int, NULL);",
+        "options": {
+          "queryReplacement": "={{ [$json.idempotency_key, $json.customer_id, $json.slot_id, $json.topic, $json.timezone, $json.lead_id] }}"
+        }
+      }
+    },
+    {
+      "id": "83dd9168-5099-5e56-ab0c-b0aa45e23d7e",
+      "name": "Format Response (post_meetings)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        1400
+      ],
+      "parameters": {
+        "jsCode": "const r = $input.first().json || {};\nreturn [{ json: { _status: r.status_code || 500, _body: { ok: Boolean(r.ok), message: r.message, data: r.meeting_id ? r : null } } }];"
+      }
+    },
+    {
+      "id": "5aab50a2-a5ed-5da8-9b58-cf7e5b866c51",
+      "name": "Respond OK (post_meetings)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1460,
+        1400
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json._body }}",
+        "options": {
+          "responseCode": "={{ $json._status || 200 }}"
+        }
+      }
+    },
+    {
+      "id": "3ea9c039-c912-5cc6-8262-d93dbed2cd03",
+      "name": "Respond Error (post_meetings)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        940,
+        1500
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json._body }}",
+        "options": {
+          "responseCode": "={{ $json._status || 400 }}"
+        }
+      }
+    },
+    {
+      "id": "9087522e-cf0e-5ede-b6f9-c184da06cfbc",
+      "name": "POST /handoff",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "webhookId": "caa0eefd-48f7-5461-bc87-30de5a2c9bfe",
+      "position": [
+        160,
+        1600
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "api/handoff",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "0e09a9cf-875b-5256-82b8-29002e79af2a",
+      "name": "Auth & Validate (post_handoff)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        1600
+      ],
+      "parameters": {
+        "jsCode": "const req = $input.first().json;\nconst headers = req.headers || {};\nconst providedKey = headers['x-api-key'] || headers['X-API-Key'] || '';\nconst expectedKey = $env.FLOWDESK_CRM_API_KEY || '';\nif (!expectedKey || providedKey !== expectedKey) {\n  return [{ json: { _valid: false, _status: 401, _body: { ok: false, error: 'unauthorized', message: 'Invalid or missing X-API-Key header' } } }];\n}\nconst params = req.params || {};\nconst query = req.query || {};\nconst body = req.body || {};\nconst reason = String(body.reason || '').trim();\nconst summary = String(body.dialog_summary || '').trim();\nif (!reason || !summary) {\n  return [{ json: { _valid: false, _status: 400, _body: { ok: false, error: 'validation_error', message: 'reason and dialog_summary are required' } } }];\n}\nconst prio = ['low','normal','high','urgent'].includes(body.priority) ? body.priority : 'normal';\nconst ikey = String(body.idempotency_key || headers['idempotency-key'] || '').trim() || null;\nreturn [{ json: {\n  _valid: true, idempotency_key: ikey, customer_id: body.customer_id ? Number(body.customer_id) : null,\n  reason: reason.slice(0, 100), priority: prio, dialog_summary: summary.slice(0, 2000),\n  collected_data: JSON.stringify(body.collected_data || {}),\n  specialization: body.product_code || (reason === 'renewal' ? 'renewals' : 'general')\n} }];"
+      }
+    },
+    {
+      "id": "4fa68479-68b0-5aca-984d-506fa37bfb04",
+      "name": "Valid? (post_handoff)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        1600
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond_post_handoff",
+              "leftValue": "={{ $json._valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "ad470a9d-af9a-5756-9ef0-c6fd94dee385",
+      "name": "PG /handoff",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        940,
+        1560
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH mgr AS (\n  SELECT id, full_name FROM flowdesk.managers\n  WHERE is_active = TRUE\n  ORDER BY CASE WHEN specialization = $7 THEN 0 ELSE 1 END, id ASC LIMIT 1\n), ins AS (\n  INSERT INTO flowdesk.handoff_requests (idempotency_key, customer_id, manager_id, reason, priority, dialog_summary, collected_data, status)\n  SELECT $1, $2::int, (SELECT id FROM mgr), $3, $4, $5, $6::jsonb, 'open'\n  ON CONFLICT (idempotency_key) DO NOTHING\n  RETURNING id, idempotency_key, manager_id, reason, priority, status, created_at, TRUE AS created_new\n)\nSELECT i.*, m.full_name AS manager_name FROM ins i LEFT JOIN flowdesk.managers m ON m.id = i.manager_id\nUNION ALL\nSELECT h.id, h.idempotency_key, h.manager_id, h.reason, h.priority, h.status, h.created_at, FALSE AS created_new, m.full_name\nFROM flowdesk.handoff_requests h LEFT JOIN flowdesk.managers m ON m.id = h.manager_id\nWHERE h.idempotency_key = $1 AND NOT EXISTS (SELECT 1 FROM ins)\nLIMIT 1;",
+        "options": {
+          "queryReplacement": "={{ [$json.idempotency_key, $json.customer_id, $json.reason, $json.priority, $json.dialog_summary, $json.collected_data, $json.specialization] }}"
+        }
+      }
+    },
+    {
+      "id": "ad2fd32c-9989-5f11-9337-1a6ec418dde3",
+      "name": "Format Response (post_handoff)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        1560
+      ],
+      "parameters": {
+        "jsCode": "const rows = $input.all().map(i => i.json).filter(r => r && r.id);\nif (!rows.length) return [{ json: { _status: 500, _body: { ok: false, error: 'handoff_failed' } } }];\nconst r = rows[0];\nreturn [{ json: { _status: r.created_new ? 201 : 200, _body: { ok: true, idempotent_replay: !r.created_new, data: r } } }];"
+      }
+    },
+    {
+      "id": "c3ff4e86-ed76-5c58-a6bd-ff4a215b28d2",
+      "name": "Respond OK (post_handoff)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1460,
+        1560
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json._body }}",
+        "options": {
+          "responseCode": "={{ $json._status || 200 }}"
+        }
+      }
+    },
+    {
+      "id": "b437af53-a4f3-52d2-a1d4-32e485564081",
+      "name": "Respond Error (post_handoff)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        940,
+        1660
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json._body }}",
+        "options": {
+          "responseCode": "={{ $json._status || 400 }}"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "GET /customers/:id": {
+      "main": [
+        [
+          {
+            "node": "Auth & Validate (get_customer)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Auth & Validate (get_customer)": {
+      "main": [
+        [
+          {
+            "node": "Valid? (get_customer)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid? (get_customer)": {
+      "main": [
+        [
+          {
+            "node": "PG /customers/:id",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Error (get_customer)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG /customers/:id": {
+      "main": [
+        [
+          {
+            "node": "Format Response (get_customer)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Response (get_customer)": {
+      "main": [
+        [
+          {
+            "node": "Respond OK (get_customer)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET /products": {
+      "main": [
+        [
+          {
+            "node": "Auth & Validate (get_products)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Auth & Validate (get_products)": {
+      "main": [
+        [
+          {
+            "node": "Valid? (get_products)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid? (get_products)": {
+      "main": [
+        [
+          {
+            "node": "PG /products",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Error (get_products)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG /products": {
+      "main": [
+        [
+          {
+            "node": "Format Response (get_products)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Response (get_products)": {
+      "main": [
+        [
+          {
+            "node": "Respond OK (get_products)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET /tariffs": {
+      "main": [
+        [
+          {
+            "node": "Auth & Validate (get_tariffs)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Auth & Validate (get_tariffs)": {
+      "main": [
+        [
+          {
+            "node": "Valid? (get_tariffs)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid? (get_tariffs)": {
+      "main": [
+        [
+          {
+            "node": "PG /tariffs",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Error (get_tariffs)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG /tariffs": {
+      "main": [
+        [
+          {
+            "node": "Format Response (get_tariffs)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Response (get_tariffs)": {
+      "main": [
+        [
+          {
+            "node": "Respond OK (get_tariffs)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET /subscriptions/:id": {
+      "main": [
+        [
+          {
+            "node": "Auth & Validate (get_sub)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Auth & Validate (get_sub)": {
+      "main": [
+        [
+          {
+            "node": "Valid? (get_sub)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid? (get_sub)": {
+      "main": [
+        [
+          {
+            "node": "PG /subscriptions/:id",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Error (get_sub)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG /subscriptions/:id": {
+      "main": [
+        [
+          {
+            "node": "Format Response (get_sub)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Response (get_sub)": {
+      "main": [
+        [
+          {
+            "node": "Respond OK (get_sub)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET /meetings/available": {
+      "main": [
+        [
+          {
+            "node": "Auth & Validate (get_slots)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Auth & Validate (get_slots)": {
+      "main": [
+        [
+          {
+            "node": "Valid? (get_slots)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid? (get_slots)": {
+      "main": [
+        [
+          {
+            "node": "PG /meetings/available",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Error (get_slots)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG /meetings/available": {
+      "main": [
+        [
+          {
+            "node": "Format Response (get_slots)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Response (get_slots)": {
+      "main": [
+        [
+          {
+            "node": "Respond OK (get_slots)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /leads": {
+      "main": [
+        [
+          {
+            "node": "Auth & Validate (post_leads)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Auth & Validate (post_leads)": {
+      "main": [
+        [
+          {
+            "node": "Valid? (post_leads)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid? (post_leads)": {
+      "main": [
+        [
+          {
+            "node": "PG /leads",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Error (post_leads)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG /leads": {
+      "main": [
+        [
+          {
+            "node": "Format Response (post_leads)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Response (post_leads)": {
+      "main": [
+        [
+          {
+            "node": "Respond OK (post_leads)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PATCH /leads/:id": {
+      "main": [
+        [
+          {
+            "node": "Auth & Validate (patch_leads)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Auth & Validate (patch_leads)": {
+      "main": [
+        [
+          {
+            "node": "Valid? (patch_leads)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid? (patch_leads)": {
+      "main": [
+        [
+          {
+            "node": "PG /leads/:id",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Error (patch_leads)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG /leads/:id": {
+      "main": [
+        [
+          {
+            "node": "Format Response (patch_leads)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Response (patch_leads)": {
+      "main": [
+        [
+          {
+            "node": "Respond OK (patch_leads)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /meetings": {
+      "main": [
+        [
+          {
+            "node": "Auth & Validate (post_meetings)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Auth & Validate (post_meetings)": {
+      "main": [
+        [
+          {
+            "node": "Valid? (post_meetings)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid? (post_meetings)": {
+      "main": [
+        [
+          {
+            "node": "PG /meetings",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Error (post_meetings)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG /meetings": {
+      "main": [
+        [
+          {
+            "node": "Format Response (post_meetings)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Response (post_meetings)": {
+      "main": [
+        [
+          {
+            "node": "Respond OK (post_meetings)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /handoff": {
+      "main": [
+        [
+          {
+            "node": "Auth & Validate (post_handoff)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Auth & Validate (post_handoff)": {
+      "main": [
+        [
+          {
+            "node": "Valid? (post_handoff)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid? (post_handoff)": {
+      "main": [
+        [
+          {
+            "node": "PG /handoff",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Error (post_handoff)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PG /handoff": {
+      "main": [
+        [
+          {
+            "node": "Format Response (post_handoff)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Response (post_handoff)": {
+      "main": [
+        [
+          {
+            "node": "Respond OK (post_handoff)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "nRy1j1KyqkNYfrae"
+  }
+}

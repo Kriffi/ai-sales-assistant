@@ -1,0 +1,183 @@
+{
+  "name": "08 — Handoff Agent",
+  "nodes": [
+    {
+      "id": "72bad9c8-918f-5fd0-955c-ed752cd9db35",
+      "name": "Note_Handoff",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        120,
+        40
+      ],
+      "parameters": {
+        "content": "## 08 — Handoff Agent (Передача обращения менеджеру)\n1. Определяет приоритет (urgent / high / normal) и профильного менеджера\n2. Формирует краткое резюме диалога и собранные данные без потери контекста\n3. Идемпотентно создаёт заявку в flowdesk.handoff_requests (тестовая очередь)\n4. Переводит диалог в статус handed_off и вежливо отвечает клиенту",
+        "height": 175,
+        "width": 840,
+        "color": 3
+      }
+    },
+    {
+      "id": "dd9a794f-b6ff-5c48-9aa4-0167eb57c396",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        160,
+        300
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "d3adcbfb-dc10-5ca7-abba-0dcd99c8d75c",
+      "name": "Build Manager Summary & Priority",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        300
+      ],
+      "parameters": {
+        "jsCode": "\nconst inp = $input.first().json || {};\nconst startedAt = Date.now();\nconst reason = inp.handoff_reason || inp.intent || 'human_request';\nconst prio = reason === 'complaint' ? 'urgent'\n           : (reason === 'technical_support' || reason === 'qc_failed' || reason === 'discount_escalation' ? 'high' : 'normal');\nconst slots = inp.collected_slots || {};\nconst recent = Array.isArray(inp.recent_messages) ? inp.recent_messages.slice(-4) : [];\nconst spec = inp.product || slots.product || (reason === 'renewal' ? 'renewals' : 'general');\n\nconst summaryParts = [\n  `Причина передачи: ${reason} (приоритет: ${prio})`,\n  `Продукт: ${inp.product || slots.product || 'не указан'}`,\n  `Последнее сообщение клиента: ${String(inp.user_message || '').slice(0, 300)}`,\n  `Собранные параметры: ${JSON.stringify(slots)}`\n];\nif (recent.length) {\n  summaryParts.push('Последние реплики: ' + recent.map(m => `[${m.role}] ${String(m.content || '').slice(0, 100)}`).join(' | '));\n}\n\nreturn [{\n  json: {\n    ...inp,\n    started_at_ms: startedAt,\n    handoff_reason: reason,\n    priority: prio,\n    specialization: spec,\n    dialog_summary: summaryParts.join('\\n').slice(0, 2000),\n    handoff_ikey: 'ho-' + (inp.request_id || inp.conversation_id || Date.now())\n  }\n}];\n"
+      }
+    },
+    {
+      "id": "cd2f1786-ecdd-5959-94db-ea78b57e1e48",
+      "name": "Create Handoff Ticket & Update Dialog",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        700,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH mgr AS (\n  SELECT id, full_name FROM flowdesk.managers\n  WHERE is_active = TRUE\n  ORDER BY CASE WHEN specialization = $7 THEN 0 ELSE 1 END, id ASC LIMIT 1\n), ins AS (\n  INSERT INTO flowdesk.handoff_requests (idempotency_key, conversation_id, customer_id, manager_id, reason, priority, dialog_summary, collected_data, status)\n  SELECT $1, NULLIF($2, '')::uuid, $3::int, (SELECT id FROM mgr), $4, $5, $6, $8::jsonb, 'open'\n  ON CONFLICT (idempotency_key) DO NOTHING\n  RETURNING id, manager_id, priority, reason\n), upd_conv AS (\n  UPDATE flowdesk.conversations SET status = 'handed_off', updated_at = NOW()\n  WHERE id = NULLIF($2, '')::uuid\n)\nSELECT COALESCE((SELECT id FROM ins), (SELECT id FROM flowdesk.handoff_requests WHERE idempotency_key = $1 LIMIT 1)) AS handoff_id,\n       (SELECT full_name FROM mgr) AS manager_name, $5 AS priority, $4 AS reason;",
+        "options": {
+          "queryReplacement": "={{ [$json.handoff_ikey, $json.conversation_id || '', $json.customer_id || null, $json.handoff_reason, $json.priority, $json.dialog_summary, $json.specialization, JSON.stringify($json.collected_slots || {})] }}"
+        }
+      }
+    },
+    {
+      "id": "d022eccc-7d67-5306-8adb-af27cdd419b7",
+      "name": "Build Client Handoff Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        980,
+        300
+      ],
+      "parameters": {
+        "jsCode": "\nconst ctx = $('Build Manager Summary & Priority').first().json;\nconst row = $input.first().json || {};\nconst ticketId = row.handoff_id || 'demo';\nconst mgr = row.manager_name || 'профильный менеджер FlowDesk';\n\nlet intro = 'Передал ваше обращение живому специалисту FlowDesk.';\nif (ctx.handoff_reason === 'complaint') {\n  intro = 'Мне искренне жаль, что вы столкнулись с такой ситуацией. Я немедленно передал обращение с высоким приоритетом ответственному менеджеру.';\n} else if (ctx.handoff_reason === 'technical_support') {\n  intro = 'Зафиксировал техническую проблему и передал обращение в службу поддержки FlowDesk.';\n}\n\nconst reply = `${intro}\\n`\n            + `• Номер заявки в очереди: **#${ticketId}**\\n`\n            + `• Ответственный специалист: **${mgr}**\\n`\n            + 'Весь контекст нашего диалога и собранные данные уже приложены — повторять информацию не придётся.';\n\nreturn [{\n  json: {\n    request_id: ctx.request_id,\n    conversation_id: ctx.conversation_id,\n    workflow_name: '08_handoff_agent',\n    agent_name: 'handoff_agent',\n    intent: ctx.intent || ctx.handoff_reason,\n    product: ctx.product || null,\n    handoff_id: ticketId,\n    manager_name: mgr,\n    draft_response: reply,\n    db_ground_truth: { allowed_prices: [], max_discount_pct: 15 },\n    model: 'deterministic',\n    prompt_version: 'v1.0',\n    duration_ms: Math.max(1, Date.now() - Number(ctx.started_at_ms || Date.now())),\n    log_status: 'handoff',\n    handoff_reason: ctx.handoff_reason,\n    tokens_used: 0,\n    data_source: ctx.data_source || 'live'\n  }\n}];\n"
+      }
+    },
+    {
+      "id": "08fafdae-d774-583c-ada2-92253ba80d6c",
+      "name": "Log Handoff Execution",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1240,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO flowdesk.agent_logs (\n  request_id, conversation_id, workflow_name, agent_name, intent, product_code,\n  model, prompt_version, started_at, finished_at, duration_ms, status,\n  error_type, tokens_used, handoff_reason, data_source\n) VALUES (\n  $1, NULLIF($2, '')::uuid, $3, $4, $5, $6, $7, $8,\n  NOW() - ($9::int * INTERVAL '1 millisecond'), NOW(), $9::int,\n  $10, $11, $12::int, $13, $14\n) RETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [$json.request_id || 'req-local', $json.conversation_id || '', $json.workflow_name, $json.agent_name, $json.intent || null, $json.product || null, $json.model || 'deterministic', $json.prompt_version || 'v1.0', Math.max(0, Number($json.duration_ms || 1)), $json.log_status || 'success', $json.error_type || null, $json.tokens_used !== undefined ? $json.tokens_used : 0, $json.handoff_reason || null, $json.data_source || 'live'] }}"
+        }
+      }
+    },
+    {
+      "id": "e782233b-57ad-5786-aad9-495e87129ffb",
+      "name": "Return Handoff Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1480,
+        300
+      ],
+      "parameters": {
+        "jsCode": "return [$('Build Client Handoff Reply').first()];"
+      }
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Build Manager Summary & Priority",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Manager Summary & Priority": {
+      "main": [
+        [
+          {
+            "node": "Create Handoff Ticket & Update Dialog",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Handoff Ticket & Update Dialog": {
+      "main": [
+        [
+          {
+            "node": "Build Client Handoff Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Client Handoff Reply": {
+      "main": [
+        [
+          {
+            "node": "Log Handoff Execution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Handoff Execution": {
+      "main": [
+        [
+          {
+            "node": "Return Handoff Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "nRy1j1KyqkNYfrae"
+  }
+}

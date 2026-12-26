@@ -1,0 +1,1135 @@
+{
+  "name": "01 — Main Orchestrator",
+  "nodes": [
+    {
+      "id": "48815ed3-5af1-5506-a7ff-d9d3ba1fdacd",
+      "name": "Note_Orch_1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        100,
+        20
+      ],
+      "parameters": {
+        "content": "## 01 — Main Orchestrator: Вход и защита\n1. Приём сообщений (POST /webhook/flowdesk/chat + Telegram Gateway)\n2. Валидация X-API-Key и дедупликация Telegram update_id\n3. Загрузка памяти диалога из PostgreSQL (изоляция по пользователю)\n4. Быстрая ветка для команд (/start, /products, /reset и др.) — без вызова LLM!",
+        "height": 175,
+        "width": 960,
+        "color": 4
+      }
+    },
+    {
+      "id": "de588f92-5d72-57dd-87dd-bd53796acb7b",
+      "name": "Note_Orch_2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        20
+      ],
+      "parameters": {
+        "content": "## Маршрутизация и мультиагентная оркестрация\n1. 02 — Router Agent определяет намерение и сущности\n2. Switch направляет запрос в нужный дочерний workflow (03–08)\n3. 09 — Quality Control проверяет цены и отсутствие утечек\n4. Ответ и метрики сохраняются в PostgreSQL для Redash",
+        "height": 175,
+        "width": 1180,
+        "color": 5
+      }
+    },
+    {
+      "id": "2ad7a84c-4151-557a-9e17-2fab34c6873e",
+      "name": "POST /flowdesk/chat",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "webhookId": "513ab7b0-66d6-5b81-925c-41d983b2a5a1",
+      "position": [
+        140,
+        380
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "flowdesk/chat",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "62f1ca6f-9512-5ed3-9ff4-56941841308e",
+      "name": "Manual Test Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        140,
+        560
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "97a981b9-910d-5f6e-b02b-57e87db32aac",
+      "name": "Validate Auth & Normalize Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        400,
+        380
+      ],
+      "parameters": {
+        "jsCode": "\nconst raw = $input.first().json || {};\nconst isWebhook = Boolean(raw.headers || raw.body);\nconst headers = raw.headers || {};\nconst body = raw.body || raw;\n\nif (isWebhook) {\n  const provided = headers['x-api-key'] || headers['X-API-Key'] || '';\n  const expected = $env.FLOWDESK_CRM_API_KEY || '';\n  if (expected && provided !== expected) {\n    return [{ json: { _auth_ok: false, _status: 401, _body: { ok: false, error: 'unauthorized', message: 'Invalid X-API-Key' } } }];\n  }\n}\n\nconst msg = String(body.message || body.text || 'Сколько стоит FlowDocs на 25 сотрудников?').trim();\nconst chatId = String(body.chat_id || body.external_chat_id || 'manual-chat-1');\nconst tgUserId = body.telegram_user_id ? Number(body.telegram_user_id) : null;\nconst channel = ['telegram', 'api', 'test'].includes(body.channel) ? body.channel : (isWebhook ? 'api' : 'test');\nconst updateId = body.update_id !== undefined && body.update_id !== null ? String(body.update_id) : null;\nconst requestId = String(body.request_id || ('req-' + Date.now() + '-' + Math.floor(Math.random() * 10000)));\nconst cmdMatch = msg.match(/^\\/(start|products|tariffs|renew|meeting|manager|help|reset)\\b/i);\n\nreturn [{\n  json: {\n    _auth_ok: true,\n    started_at_ms: Date.now(),\n    request_id: requestId,\n    channel,\n    external_chat_id: chatId,\n    telegram_user_id: tgUserId,\n    external_update_id: updateId,\n    customer_code_hint: body.customer_code || null,\n    user_message: msg,\n    command: cmdMatch ? cmdMatch[1].toLowerCase() : null,\n    prompt_version_override: body.prompt_version_override || null,\n    force_deterministic: Boolean(body.force_deterministic),\n    simulate_llm_error: body.simulate_llm_error || null,\n    data_source: ['live', 'real_test', 'mock_test'].includes(body.data_source) ? body.data_source : 'live',\n    previous_context_override: body.previous_context || null\n  }\n}];\n"
+      }
+    },
+    {
+      "id": "b325dbc7-df38-5f54-b881-4915eb4ede2c",
+      "name": "Authorized?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        640,
+        380
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "oa1",
+              "leftValue": "={{ $json._auth_ok }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "dc7c1078-f36b-553e-bd25-4e988592c23d",
+      "name": "Respond 401 Unauthorized",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        900,
+        560
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json._body }}",
+        "options": {
+          "responseCode": 401
+        }
+      }
+    },
+    {
+      "id": "7f1e12d6-bf93-5719-b2ad-7b2d3ae6dd6c",
+      "name": "Check Dedup & Load Conversation Memory",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        900,
+        360
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH dup AS (\n  SELECT id FROM flowdesk.messages\n  WHERE $4::text IS NOT NULL AND channel = $1 AND external_update_id = $4\n  LIMIT 1\n), cust AS (\n  SELECT id FROM flowdesk.customers\n  WHERE ($3::bigint IS NOT NULL AND telegram_user_id = $3::bigint)\n     OR ($5::text IS NOT NULL AND UPPER(external_code) = UPPER($5::text))\n  LIMIT 1\n), existing_conv AS (\n  SELECT id, customer_id, status, current_intent, selected_product_code, collected_slots\n  FROM flowdesk.conversations\n  WHERE channel = $1 AND external_chat_id = $2 AND status <> 'closed'\n  ORDER BY updated_at DESC LIMIT 1\n), created_conv AS (\n  INSERT INTO flowdesk.conversations (customer_id, channel, external_chat_id, telegram_user_id, status, collected_slots)\n  SELECT COALESCE((SELECT id FROM cust), 1), $1, $2, $3::bigint, 'active', '{}'::jsonb\n  WHERE NOT EXISTS (SELECT 1 FROM existing_conv) AND NOT EXISTS (SELECT 1 FROM dup)\n  RETURNING id, customer_id, status, current_intent, selected_product_code, collected_slots\n), active_conv AS (\n  SELECT * FROM existing_conv UNION ALL SELECT * FROM created_conv LIMIT 1\n), recent AS (\n  SELECT COALESCE(jsonb_agg(row_to_json(m)), '[]'::jsonb) AS msgs FROM (\n    SELECT role, content, intent, created_at\n    FROM flowdesk.messages\n    WHERE conversation_id = (SELECT id FROM active_conv)\n    ORDER BY created_at DESC LIMIT 6\n  ) m\n)\nSELECT\n  EXISTS(SELECT 1 FROM dup) AS is_duplicate,\n  (SELECT id::text FROM active_conv) AS conversation_id,\n  COALESCE((SELECT customer_id FROM active_conv), 1) AS customer_id,\n  (SELECT current_intent FROM active_conv) AS current_intent,\n  (SELECT selected_product_code FROM active_conv) AS selected_product_code,\n  COALESCE((SELECT collected_slots FROM active_conv), '{}'::jsonb) AS collected_slots,\n  (SELECT msgs FROM recent) AS recent_messages;",
+        "options": {
+          "queryReplacement": "={{ [$json.channel, $json.external_chat_id, $json.telegram_user_id, $json.external_update_id, $json.customer_code_hint] }}"
+        }
+      }
+    },
+    {
+      "id": "2a915524-621e-5e90-b3ad-babee37d0b85",
+      "name": "Duplicate Update?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1160,
+        360
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "od1",
+              "leftValue": "={{ $json.is_duplicate }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "030eb2b4-8769-5f35-be63-1cc1619c137c",
+      "name": "Respond Duplicate Ignored",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1420,
+        220
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true, duplicate_ignored: true, message: 'Duplicate update_id safely ignored (idempotency)' } }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "71e91efe-8b3b-5b3f-adf8-a84bc146861b",
+      "name": "Is Slash Command?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1420,
+        420
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "oc1",
+              "leftValue": "={{ Boolean($('Validate Auth & Normalize Input').first().json.command) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "00c83bba-e3fb-5d6a-8ef8-840b6b39470d",
+      "name": "Handle Slash Command (No LLM)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1680,
+        240
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH reset_op AS (\n  UPDATE flowdesk.conversations\n  SET current_intent = NULL, selected_product_code = NULL, collected_slots = '{}'::jsonb, status = 'active', context_reset_at = NOW(), updated_at = NOW()\n  WHERE id = NULLIF($1, '')::uuid AND $2 = 'reset'\n  RETURNING id\n)\nSELECT $2 AS cmd,\n       (SELECT jsonb_agg(jsonb_build_object('code', code, 'name', name, 'category', category, 'desc', short_description) ORDER BY id) FROM flowdesk.products WHERE is_active = TRUE) AS products,\n       EXISTS(SELECT 1 FROM reset_op) AS did_reset;",
+        "options": {
+          "queryReplacement": "={{ [$('Check Dedup & Load Conversation Memory').first().json.conversation_id || '', $('Validate Auth & Normalize Input').first().json.command] }}"
+        }
+      }
+    },
+    {
+      "id": "ae4fe8fc-ad0b-5a2d-9608-658a4576435e",
+      "name": "Format Slash Command Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1940,
+        240
+      ],
+      "parameters": {
+        "jsCode": "\nconst req = $('Validate Auth & Normalize Input').first().json;\nconst mem = $('Check Dedup & Load Conversation Memory').first().json;\nconst row = $input.first().json || {};\nconst cmd = row.cmd;\nconst prods = Array.isArray(row.products) ? row.products : [];\n\nconst replies = {\n  start: 'Здравствуйте! Я **FlowDesk AI Sales Assistant** — интеллектуальный помощник по продуктам FlowDesk.\\n\\nВы можете писать обычным языком (например: «Нужен FlowDocs на 30 сотрудников и 1500 документов») или воспользоваться командами:\\n/products — продукты FlowDesk\\n/tariffs — подбор тарифов\\n/renew — продление подписки\\n/meeting — запись на демонстрацию\\n/manager — связаться с менеджером\\n/reset — сбросить контекст диалога',\n  products: 'Линейка продуктов **FlowDesk**:\\n' + prods.map((p, i) => `${i + 1}. **${p.name}** (${p.category}) — ${p.desc}`).join('\\n') + '\\n\\nНапишите название продукта, чтобы подобрать тариф!',\n  tariffs: 'Подберу точный тариф из базы PostgreSQL! Напишите, какой продукт интересует (`FlowDocs`, `FlowCRM`, `FlowReports` или `FlowLogistics`), сколько сотрудников и примерный объём операций в месяц.',\n  renew: 'Помогу рассчитать продление тестовой подписки. Напишите код демонстрационного клиента (например, `CUST-0015` — истекающая подписка) или номер подписки.',\n  meeting: 'Запишу на бесплатную 30-минутную онлайн-демонстрацию FlowDesk! Напишите «Покажи свободные слоты» и укажите удобный часовой пояс (по умолчанию МСК).',\n  manager: 'Если вы хотите сразу пообщаться с человеком, напишите ваш вопрос и «Позови менеджера» — я оформлю заявку с полным контекстом.',\n  help: 'Я помогаю подобрать продукт и тариф FlowDesk (цены строго из PostgreSQL), отвечаю на вопросы по базе знаний (RAG), рассчитываю продление подписки, бронирую встречи без накладок и передаю сложные вопросы менеджеру.\\n\\nКоманды: /start, /products, /tariffs, /renew, /meeting, /manager, /reset.',\n  reset: '🔄 Контекст диалога полностью сброшен! Чем могу помочь сейчас?'\n};\nconst reply = replies[cmd] || replies.help;\nconst durationMs = Math.max(1, Date.now() - Number(req.started_at_ms || Date.now()));\n\nreturn [{\n  json: {\n    ok: true,\n    request_id: req.request_id,\n    conversation_id: mem.conversation_id,\n    intent: 'command_' + cmd,\n    product: null,\n    agent: 'command_fast_path',\n    model: 'deterministic',\n    qc_passed: true,\n    duration_ms: durationMs,\n    reply\n  }\n}];\n"
+      }
+    },
+    {
+      "id": "a915d22f-5265-59a5-a745-1bd7bd1a677a",
+      "name": "Respond Slash Command",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2200,
+        240
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "7163ed67-ab97-5d43-a195-6b7e6f65879a",
+      "name": "Save User Message & Prep Router Input",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1680,
+        480
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO flowdesk.messages (conversation_id, channel, external_update_id, role, content)\nVALUES (NULLIF($1, '')::uuid, $2, $3, 'user', $4)\nON CONFLICT DO NOTHING\nRETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [$('Check Dedup & Load Conversation Memory').first().json.conversation_id || '', $('Validate Auth & Normalize Input').first().json.channel, $('Validate Auth & Normalize Input').first().json.external_update_id, $('Validate Auth & Normalize Input').first().json.user_message] }}"
+        }
+      }
+    },
+    {
+      "id": "a9707f90-7075-521d-8bf5-c548608ad982",
+      "name": "Build Router Sub-workflow Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1940,
+        480
+      ],
+      "parameters": {
+        "jsCode": "\nconst req = $('Validate Auth & Normalize Input').first().json;\nconst mem = $('Check Dedup & Load Conversation Memory').first().json;\nconst prevOverride = req.previous_context_override || {};\nconst mergedSlots = { ...(mem.collected_slots || {}), ...(prevOverride.collected_slots || {}) };\nreturn [{\n  json: {\n    request_id: req.request_id,\n    conversation_id: mem.conversation_id,\n    customer_id: mem.customer_id,\n    user_message: req.user_message,\n    prompt_version_override: req.prompt_version_override,\n    force_deterministic: req.force_deterministic,\n    simulate_llm_error: req.simulate_llm_error,\n    data_source: req.data_source,\n    conversation_state: {\n      current_intent: prevOverride.current_intent || mem.current_intent || null,\n      selected_product_code: prevOverride.selected_product_code || mem.selected_product_code || null,\n      collected_slots: mergedSlots\n    },\n    recent_messages: Array.isArray(mem.recent_messages) ? mem.recent_messages.slice().reverse() : []\n  }\n}];\n"
+      }
+    },
+    {
+      "id": "40e23887-3c7e-5663-a9aa-6525cdab4039",
+      "name": "Call 02 — Router Agent",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        2200,
+        480
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "oXs0KlnsTyqMZHFd"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "2cb5f40a-8ba0-56b2-9c1c-5092f0cfb7db",
+      "name": "Merge Memory & Persist Conversation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2460,
+        480
+      ],
+      "parameters": {
+        "jsCode": "\nconst req = $('Validate Auth & Normalize Input').first().json;\nconst rtrIn = $('Build Router Sub-workflow Input').first().json;\nconst rtr = $input.first().json || {};\n\nconst prevSlots = rtrIn.conversation_state?.collected_slots || {};\nconst newEnt = rtr.extracted_entities || {};\nconst mergedSlots = { ...prevSlots };\nfor (const [k, v] of Object.entries(newEnt)) {\n  if (v !== null && v !== undefined && v !== '') mergedSlots[k] = v;\n}\nconst activeProduct = rtr.product || rtrIn.conversation_state?.selected_product_code || null;\nif (activeProduct) mergedSlots.product = activeProduct;\n\nreturn [{\n  json: {\n    request_id: req.request_id,\n    conversation_id: rtrIn.conversation_id,\n    customer_id: rtrIn.customer_id,\n    user_message: req.user_message,\n    force_deterministic: req.force_deterministic,\n    data_source: req.data_source,\n    intent: rtr.intent || 'unknown',\n    secondary_intent: rtr.secondary_intent || null,\n    confidence: rtr.confidence || 0,\n    product: activeProduct,\n    route_target: rtr.route_target || 'unknown',\n    security_flag: Boolean(rtr.security_flag),\n    router_model: rtr.model || 'deterministic',\n    router_prompt_version: rtr.prompt_version || 'v2.0',\n    handoff_reason: rtr.handoff_reason || null,\n    collected_slots: mergedSlots,\n    recent_messages: rtrIn.recent_messages\n  }\n}];\n"
+      }
+    },
+    {
+      "id": "15253716-57f4-5ee9-9809-48a9f1eeb8fc",
+      "name": "Save Conversation State",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2720,
+        480
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE flowdesk.conversations\nSET current_intent = $2, selected_product_code = $3, collected_slots = $4::jsonb, last_message_at = NOW(), updated_at = NOW()\nWHERE id = NULLIF($1, '')::uuid\nRETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [$json.conversation_id || '', $json.intent, $json.product, JSON.stringify($json.collected_slots || {})] }}"
+        }
+      }
+    },
+    {
+      "id": "a8d206d5-8aee-5ef2-b1ec-073b06534d89",
+      "name": "Forward State to Switch",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2960,
+        480
+      ],
+      "parameters": {
+        "jsCode": "return [$('Merge Memory & Persist Conversation').first()];"
+      }
+    },
+    {
+      "id": "32bbfd1a-7da0-532e-8862-09949f835b94",
+      "name": "Switch by Route Target",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        3220,
+        480
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "outputKey": "qualification",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "sw1",
+                    "leftValue": "={{ $json.route_target }}",
+                    "rightValue": "qualification",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "sales",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "sw2",
+                    "leftValue": "={{ $json.route_target }}",
+                    "rightValue": "sales",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "renewal",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "sw3",
+                    "leftValue": "={{ $json.route_target }}",
+                    "rightValue": "renewal",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "knowledge",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "sw4",
+                    "leftValue": "={{ $json.route_target }}",
+                    "rightValue": "knowledge",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "meeting",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "sw5",
+                    "leftValue": "={{ $json.route_target }}",
+                    "rightValue": "meeting",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "handoff",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "sw6",
+                    "leftValue": "={{ $json.route_target }}",
+                    "rightValue": "handoff",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      }
+    },
+    {
+      "id": "ebdf972a-72f6-5bc9-8d7d-096db9e7623a",
+      "name": "Call 03 — Qualification Agent",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        3540,
+        140
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "quiYVvKKgqGHT6F5"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "3998d921-6eea-5aec-acf1-71c58cbc84c8",
+      "name": "Call 04 — Sales Agent",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        3540,
+        280
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "ySCZRwp8xCeYlwER"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "8a72a6b9-669a-5b17-9984-5cd4b47632fd",
+      "name": "Call 05 — Renewal Agent",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        3540,
+        420
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "5pFwNZxSPbYQjA96"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "f194d17e-4789-5702-85c6-4b9d339e0653",
+      "name": "Call 06 — Knowledge Agent",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        3540,
+        560
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "h4QHUNaU8iBbg9da"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "d65e3316-4e4b-57a5-8457-632d3d68b390",
+      "name": "Call 07 — Meeting Agent",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        3540,
+        700
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "BNyEMh7M7JGcHJUm"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "f0a9231c-f64c-5987-a97c-b0dea433789a",
+      "name": "Call 08 — Handoff Agent",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        3540,
+        840
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "O4WoQR56wDcxlDrU"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "67343dd6-c98a-5bb0-8253-d15d12bb3c5c",
+      "name": "Safe Clarification / Security Refusal",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3540,
+        980
+      ],
+      "parameters": {
+        "jsCode": "\nconst s = $input.first().json || {};\nconst isSec = Boolean(s.security_flag || s.route_target === 'security_refusal');\nconst reply = isSec\n  ? 'Я не могу выполнять системные команды, изменять правила работы или предоставлять данные других клиентов. Могу помочь подобрать продукт FlowDesk, сравнить тарифы, проверить вашу тестовую подписку или записать на демонстрацию.'\n  : 'Привет! Уточните, пожалуйста, чем могу помочь: подобрать продукт и тариф FlowDesk (FlowDocs, FlowCRM, FlowReports, FlowLogistics), проверить продление подписки, ответить на вопрос по возможностям или записать на демонстрацию?';\nreturn [{\n  json: {\n    request_id: s.request_id,\n    conversation_id: s.conversation_id,\n    customer_id: s.customer_id,\n    agent_name: isSec ? 'security_guard' : 'clarification_fallback',\n    intent: s.intent || 'unknown',\n    product: s.product || null,\n    draft_response: reply,\n    db_ground_truth: { allowed_prices: [], max_discount_pct: 15 },\n    model: 'deterministic',\n    data_source: s.data_source || 'live'\n  }\n}];\n"
+      }
+    },
+    {
+      "id": "e7fe38c0-3cbb-549f-b300-834693b2c711",
+      "name": "Attach Context for Quality Control",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3860,
+        480
+      ],
+      "parameters": {
+        "jsCode": "\nconst agentOut = $input.first().json || {};\nconst st = $('Merge Memory & Persist Conversation').first().json;\nreturn [{\n  json: {\n    ...agentOut,\n    customer_id: st.customer_id,\n    retry_count: 1,\n    router_model: st.router_model,\n    router_prompt_version: st.router_prompt_version\n  }\n}];\n"
+      }
+    },
+    {
+      "id": "f1adae4d-a286-508f-b553-256e6ed528ed",
+      "name": "Call 09 — Quality Control",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        4120,
+        480
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "45zPO3bQulDsajJQ"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "a191627e-74b6-5eae-9fe1-27cb31af8298",
+      "name": "Assemble Final Reply & Metrics",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4380,
+        480
+      ],
+      "parameters": {
+        "jsCode": "\nconst req = $('Validate Auth & Normalize Input').first().json;\nconst st = $('Merge Memory & Persist Conversation').first().json;\nconst agentOut = $('Attach Context for Quality Control').first().json;\nconst qc = $input.first().json || {};\nconst totalDurationMs = Math.max(1, Date.now() - Number(req.started_at_ms || Date.now()));\n\nreturn [{\n  json: {\n    ok: true,\n    request_id: req.request_id,\n    conversation_id: st.conversation_id,\n    customer_id: st.customer_id,\n    intent: st.intent,\n    secondary_intent: st.secondary_intent,\n    confidence: st.confidence,\n    product: agentOut.product || st.product || null,\n    route_target: st.route_target,\n    agent: agentOut.agent_name || st.route_target,\n    model: agentOut.model || st.router_model || 'deterministic',\n    router_model: st.router_model,\n    prompt_version: st.router_prompt_version,\n    qc_passed: Boolean(qc.qc_passed),\n    qc_issues: qc.qc_issues || [],\n    security_flag: st.security_flag,\n    collected_slots: st.collected_slots,\n    sources: agentOut.sources || [],\n    duration_ms: totalDurationMs,\n    reply: qc.final_response || agentOut.draft_response,\n    data_source: req.data_source || 'live'\n  }\n}];\n"
+      }
+    },
+    {
+      "id": "ac9bee3e-2831-5fae-8987-261a03c2a67c",
+      "name": "Save Assistant Reply to PostgreSQL",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        4640,
+        480
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "alwaysOutputData": true,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH msg AS (\n  INSERT INTO flowdesk.messages (conversation_id, channel, role, content, intent, metadata)\n  VALUES (NULLIF($1, '')::uuid, $2, 'assistant', $3, $4, $5::jsonb)\n  RETURNING id\n), log AS (\n  INSERT INTO flowdesk.agent_logs (\n    request_id, conversation_id, workflow_name, agent_name, intent, product_code,\n    model, prompt_version, started_at, finished_at, duration_ms, status, tokens_used, data_source\n  ) VALUES (\n    $6, NULLIF($1, '')::uuid, '01_main_orchestrator', 'main_orchestrator', $4, $7,\n    $8, $9, NOW() - ($10::int * INTERVAL '1 millisecond'), NOW(), $10::int,\n    CASE WHEN $11::boolean THEN 'success' ELSE 'error' END, 0, $12\n  ) RETURNING id\n)\nSELECT (SELECT id FROM msg) AS message_id, (SELECT id FROM log) AS log_id;",
+        "options": {
+          "queryReplacement": "={{ [$json.conversation_id || '', $('Validate Auth & Normalize Input').first().json.channel, $json.reply, $json.intent, JSON.stringify({ agent: $json.agent, qc_passed: $json.qc_passed, sources: $json.sources }), $json.request_id, $json.product, $json.model, $json.prompt_version, $json.duration_ms, $json.qc_passed, $json.data_source] }}"
+        }
+      }
+    },
+    {
+      "id": "5177b7cf-30f8-5b04-beae-6af130a751b0",
+      "name": "Respond Final JSON",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        4900,
+        480
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $('Assemble Final Reply & Metrics').first().json }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /flowdesk/chat": {
+      "main": [
+        [
+          {
+            "node": "Validate Auth & Normalize Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Test Trigger": {
+      "main": [
+        [
+          {
+            "node": "Validate Auth & Normalize Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Auth & Normalize Input": {
+      "main": [
+        [
+          {
+            "node": "Authorized?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Authorized?": {
+      "main": [
+        [
+          {
+            "node": "Check Dedup & Load Conversation Memory",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 401 Unauthorized",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Dedup & Load Conversation Memory": {
+      "main": [
+        [
+          {
+            "node": "Duplicate Update?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Duplicate Update?": {
+      "main": [
+        [
+          {
+            "node": "Respond Duplicate Ignored",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Is Slash Command?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Slash Command?": {
+      "main": [
+        [
+          {
+            "node": "Handle Slash Command (No LLM)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Save User Message & Prep Router Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handle Slash Command (No LLM)": {
+      "main": [
+        [
+          {
+            "node": "Format Slash Command Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Slash Command Reply": {
+      "main": [
+        [
+          {
+            "node": "Respond Slash Command",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save User Message & Prep Router Input": {
+      "main": [
+        [
+          {
+            "node": "Build Router Sub-workflow Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Router Sub-workflow Input": {
+      "main": [
+        [
+          {
+            "node": "Call 02 — Router Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call 02 — Router Agent": {
+      "main": [
+        [
+          {
+            "node": "Merge Memory & Persist Conversation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Memory & Persist Conversation": {
+      "main": [
+        [
+          {
+            "node": "Save Conversation State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Conversation State": {
+      "main": [
+        [
+          {
+            "node": "Forward State to Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Forward State to Switch": {
+      "main": [
+        [
+          {
+            "node": "Switch by Route Target",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch by Route Target": {
+      "main": [
+        [
+          {
+            "node": "Call 03 — Qualification Agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call 04 — Sales Agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call 05 — Renewal Agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call 06 — Knowledge Agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call 07 — Meeting Agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call 08 — Handoff Agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Safe Clarification / Security Refusal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call 03 — Qualification Agent": {
+      "main": [
+        [
+          {
+            "node": "Attach Context for Quality Control",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call 04 — Sales Agent": {
+      "main": [
+        [
+          {
+            "node": "Attach Context for Quality Control",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call 05 — Renewal Agent": {
+      "main": [
+        [
+          {
+            "node": "Attach Context for Quality Control",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call 06 — Knowledge Agent": {
+      "main": [
+        [
+          {
+            "node": "Attach Context for Quality Control",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call 07 — Meeting Agent": {
+      "main": [
+        [
+          {
+            "node": "Attach Context for Quality Control",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call 08 — Handoff Agent": {
+      "main": [
+        [
+          {
+            "node": "Attach Context for Quality Control",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Safe Clarification / Security Refusal": {
+      "main": [
+        [
+          {
+            "node": "Attach Context for Quality Control",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attach Context for Quality Control": {
+      "main": [
+        [
+          {
+            "node": "Call 09 — Quality Control",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call 09 — Quality Control": {
+      "main": [
+        [
+          {
+            "node": "Assemble Final Reply & Metrics",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assemble Final Reply & Metrics": {
+      "main": [
+        [
+          {
+            "node": "Save Assistant Reply to PostgreSQL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Assistant Reply to PostgreSQL": {
+      "main": [
+        [
+          {
+            "node": "Respond Final JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "nRy1j1KyqkNYfrae"
+  }
+}

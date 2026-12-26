@@ -1,0 +1,198 @@
+openapi: 3.0.3
+info:
+  title: FlowDesk Internal CRM REST API
+  version: 1.0.0
+  description: |
+    Учебная имитация внутренней CRM-системы вымышленной компании **FlowDesk** (реализована через n8n Webhook workflows + PostgreSQL 18).
+    Все цены, клиенты и подписки являются синтетическими.
+servers:
+  - url: http://localhost:5678/webhook/api
+    description: FlowDesk Local (n8n Docker)
+  - url: https://kriffi-ai-sales-assistant.onrender.com/webhook/api
+    description: FlowDesk Cloud (Render Free + Neon PostgreSQL)
+security:
+  - ApiKeyAuth: []
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        ok:
+          type: boolean
+          example: false
+        error:
+          type: string
+          example: validation_error
+        message:
+          type: string
+paths:
+  /customers/{id}:
+    get:
+      summary: Получить клиента по ID или коду CUST-XXXX
+      tags: [Customers]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            example: CUST-0001
+      responses:
+        '200': { description: Клиент найден }
+        '400': { description: Некорректный идентификатор }
+        '401': { description: Неверный или отсутствует X-API-Key }
+        '404': { description: Клиент не найден }
+  /products:
+    get:
+      summary: Получить каталог активных продуктов FlowDesk
+      tags: [Products]
+      responses:
+        '200': { description: Список из 4 продуктов }
+        '401': { description: Ошибка авторизации }
+  /tariffs:
+    get:
+      summary: Подобрать актуальные учебные тарифы с фильтрацией по продукту и лимитам
+      tags: [Tariffs]
+      parameters:
+        - in: query
+          name: product
+          schema: { type: string, example: FlowDocs }
+        - in: query
+          name: employees
+          schema: { type: integer, example: 25 }
+        - in: query
+          name: operations
+          schema: { type: integer, example: 1500 }
+      responses:
+        '200': { description: Список подходящих тарифов из PostgreSQL }
+        '400': { description: Некорректные числовые фильтры }
+  /subscriptions/{id}:
+    get:
+      summary: Проверить подписку и выполнить детерминированный расчёт продления
+      tags: [Subscriptions]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer, example: 15 }
+        - in: query
+          name: period
+          schema: { type: string, enum: [month, year], default: year }
+        - in: query
+          name: discount_pct
+          schema: { type: number, example: 5 }
+      responses:
+        '200': { description: Расчёт стоимости продления }
+        '404': { description: Подписка не найдена }
+  /meetings/available:
+    get:
+      summary: Получить список свободных интервалов встреч с учётом часового пояса
+      tags: [Meetings]
+      parameters:
+        - in: query
+          name: timezone
+          schema: { type: string, default: Europe/Moscow }
+        - in: query
+          name: limit
+          schema: { type: integer, default: 10 }
+      responses:
+        '200': { description: Список свободных слотов }
+  /leads:
+    post:
+      summary: Создать лид с защитой от дублирования (idempotency_key)
+      tags: [Leads]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customer_id]
+              properties:
+                idempotency_key: { type: string, example: lead-demo-001 }
+                customer_id: { type: integer, example: 10 }
+                product_code: { type: string, example: FlowDocs }
+                tariff_code: { type: string, example: FLOWDOCS_BUSINESS }
+                stage: { type: string, example: qualifying }
+                employees_count: { type: integer, example: 30 }
+                monthly_operations: { type: integer, example: 1500 }
+                timeline: { type: string, example: в этом месяце }
+                qualification_score: { type: integer, example: 75 }
+      responses:
+        '201': { description: Лид создан }
+        '200': { description: Повторный идемпотентный запрос — возвращён существующий лид }
+        '400': { description: Ошибка валидации }
+  /leads/{id}:
+    patch:
+      summary: Обновить стадию и параметры существующего лида
+      tags: [Leads]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer, example: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                stage: { type: string, enum: [new, qualifying, qualified, proposal_sent, meeting_scheduled, handoff, won, lost] }
+                employees_count: { type: integer }
+                monthly_operations: { type: integer }
+                qualification_score: { type: integer }
+                tariff_code: { type: string }
+      responses:
+        '200': { description: Лид обновлён }
+        '400': { description: Некорректная стадия или ID }
+        '404': { description: Лид не найден }
+  /meetings:
+    post:
+      summary: Забронировать встречу атомарно (исключает двойное бронирование)
+      tags: [Meetings]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customer_id, slot_id, topic]
+              properties:
+                idempotency_key: { type: string, example: mtg-demo-001 }
+                customer_id: { type: integer, example: 10 }
+                slot_id: { type: integer, example: 12 }
+                topic: { type: string, example: Демонстрация FlowDocs }
+                client_timezone: { type: string, example: Europe/Moscow }
+      responses:
+        '201': { description: Встреча забронирована }
+        '200': { description: Идемпотентный повтор }
+        '409': { description: Конфликт двойного бронирования — слот уже занят }
+  /handoff:
+    post:
+      summary: Создать заявку на передачу диалога живому менеджеру
+      tags: [Handoff]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason, dialog_summary]
+              properties:
+                idempotency_key: { type: string, example: ho-demo-001 }
+                customer_id: { type: integer, example: 10 }
+                reason: { type: string, example: discount_escalation }
+                priority: { type: string, enum: [low, normal, high, urgent], example: high }
+                product_code: { type: string, example: FlowDocs }
+                dialog_summary: { type: string }
+                collected_data: { type: object }
+      responses:
+        '201': { description: Заявка менеджеру создана }
+        '200': { description: Идемпотентный повтор }
+        '400': { description: Ошибка валидации }

@@ -1,0 +1,163 @@
+{
+  "name": "11 — Error Handler & DB Maintenance",
+  "nodes": [
+    {
+      "id": "0cbbbdfd-ee7a-5512-ad3a-82def0365fd8",
+      "name": "Note_Errors",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        160,
+        80
+      ],
+      "parameters": {
+        "content": "## 11 — Обработчик ошибок (Error Workflow)\n1. Error Trigger ловит сбой любого сценария\n2. Code очищает текст ошибки от возможных токенов и паролей\n3. PostgreSQL сохраняет запись в flowdesk.workflow_errors",
+        "height": 160,
+        "width": 660,
+        "color": 3
+      }
+    },
+    {
+      "id": "abff6fa9-ae23-5b5c-bd94-c361f482f89a",
+      "name": "Note_Cleanup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        160,
+        420
+      ],
+      "parameters": {
+        "content": "## Плановая очистка старых логов\nЗапускается раз в сутки в 03:00 МСК для экономии лимита 1 ГБ в Neon Free.",
+        "height": 120,
+        "width": 660,
+        "color": 5
+      }
+    },
+    {
+      "id": "6cb4ab7c-9dc9-5e52-8be5-0514f9cd970c",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        200,
+        280
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "06d6f5ad-f7c2-500b-93e9-26554776b0bd",
+      "name": "Sanitize Error Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        280
+      ],
+      "parameters": {
+        "jsCode": "const data = $input.first().json || {};\nconst wfName = data.workflow?.name || 'unknown_workflow';\nconst nodeName = data.execution?.lastNodeExecuted || 'unknown_node';\nlet rawMsg = data.execution?.error?.message || data.message || 'Unknown workflow error';\n// Удаляем любые потенциальные секреты из текста ошибки\nrawMsg = String(rawMsg)\n  .replace(/postgresql:\\/\\/[^\\s]+/gi, 'postgresql://***REDACTED***')\n  .replace(/(gsk_|sk-or-v1-|npg_|fd_crm_)[A-Za-z0-9_-]+/g, '$1***REDACTED***')\n  .replace(/[0-9]{8,11}:AA[A-Za-z0-9_-]{20,}/g, '***TELEGRAM_TOKEN_REDACTED***')\n  .slice(0, 800);\nconst errType = data.execution?.error?.name || 'WorkflowError';\nreturn [{ json: { workflow_name: wfName, node_name: nodeName, error_type: errType, error_message: rawMsg } }];"
+      }
+    },
+    {
+      "id": "0f7b568c-87c5-5c13-858a-37b43e1cfbd3",
+      "name": "Log Error to PostgreSQL",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        740,
+        280
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO flowdesk.workflow_errors (workflow_name, node_name, error_type, error_message, data_source)\nVALUES ($1, $2, $3, $4, 'live')\nRETURNING id, created_at;",
+        "options": {
+          "queryReplacement": "={{ [$json.workflow_name, $json.node_name, $json.error_type, $json.error_message] }}"
+        }
+      }
+    },
+    {
+      "id": "2b27faf8-5d0e-56e1-ad4c-bb311f06f58e",
+      "name": "Daily 03:00 MSK Cleanup",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        200,
+        580
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 3 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "b4f0b6a9-38c6-544e-9d12-99bef69e5531",
+      "name": "Prune Expired Test Logs (>90d)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        480,
+        580
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "FlowDesk PostgreSQL"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH del_logs AS (\n  DELETE FROM flowdesk.agent_logs WHERE created_at < NOW() - INTERVAL '90 days' RETURNING id\n), del_errs AS (\n  DELETE FROM flowdesk.workflow_errors WHERE created_at < NOW() - INTERVAL '90 days' AND resolved = TRUE RETURNING id\n)\nSELECT (SELECT count(*) FROM del_logs) AS deleted_logs, (SELECT count(*) FROM del_errs) AS deleted_errors, NOW() AS cleaned_at;",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Sanitize Error Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sanitize Error Payload": {
+      "main": [
+        [
+          {
+            "node": "Log Error to PostgreSQL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 03:00 MSK Cleanup": {
+      "main": [
+        [
+          {
+            "node": "Prune Expired Test Logs (>90d)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
