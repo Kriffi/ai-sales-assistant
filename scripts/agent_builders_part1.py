@@ -288,10 +288,23 @@ function extractEntitiesDeterministic(text, prevProduct) {
     meeting_action: null, requested_datetime: null, timezone: null, slot_id: null
   };
   let product = null;
-  if (/flowdocs|флоудокс|эдо|документооборот|упд|накладн|кэп/i.test(text)) product = 'FlowDocs';
-  else if (/flowcrm|флоусрм|флоуцрм|\bcrm\b|срм|црм|воронк|сделк|лид/i.test(text)) product = 'FlowCRM';
-  else if (/flowreports|флоурепорт|аналитик|отч[её]т|дашборд|\bbi\b/i.test(text)) product = 'FlowReports';
-  else if (/flowlogistics|флоулогист|логист|перевоз|рейс|транспорт|фрахт/i.test(text)) product = 'FlowLogistics';
+  const prodMatchers = [
+    ['FlowDocs', /flowdocs|флоудокс|эдо|документооборот|упд|накладн|кэп/ig],
+    ['FlowCRM', /flowcrm|флоусрм|флоуцрм|\bcrm\b|срм|црм|воронк|сделк|лид/ig],
+    ['FlowReports', /flowreports|флоурепорт|аналитик|отч[её]т|дашборд|\bbi\b/ig],
+    ['FlowLogistics', /flowlogistics|флоулогист|логист|перевоз|рейс|транспорт|фрахт/ig],
+  ];
+  let bestPos = -1;
+  for (const [pCode, rx] of prodMatchers) {
+    let m;
+    while ((m = rx.exec(text)) !== null) {
+      if (m.index >= bestPos) { bestPos = m.index; product = pCode; }
+    }
+  }
+  const unknownFlowProd = text.match(/\b(Flow[A-Z][a-zA-Z0-9]+)\b/);
+  if (unknownFlowProd && !ALLOWED_PRODUCTS.includes(unknownFlowProd[1])) {
+    ent.unknown_product = unknownFlowProd[1];
+  }
 
   const empMatch = text.match(/(\d{1,5})\s*(сотрудник|человек|пользовател|менеджер|раб\.?\s*мест|юзер)/i);
   if (empMatch) ent.employees_count = Number(empMatch[1]);
@@ -354,15 +367,19 @@ function deterministicClassify(text) {
     intent = 'complaint'; conf = 0.93;
   } else if (/не\s+работает|ошибк|баг|сломал|падает|(?:ошибк[а-я]*|код|http)\s*500\b|не\s+могу\s+войти|сбой|не\s+приходят/i.test(text)) {
     intent = 'technical_support'; conf = 0.91;
-  } else if (/встреч|демо|созвон|звонок|слот|перенести\s+встреч|отменить\s+встреч|записаться|забронир/i.test(text) || (state.current_intent === 'meeting' && (ent.slot_id || ent.meeting_action || /завтра|\d{1,2}:\d{2}/i.test(text)))) {
-    intent = 'meeting'; conf = 0.92;
+  } else if (/встреч|встгреч|запес[а-я]*|демо(?!нстрац[а-я]+\s+flowdesk\?)|созвон|звонок|слот|перенести\s+встреч|отменить\s+встреч|записаться|забронир/i.test(text) || (state.current_intent === 'meeting' && (ent.slot_id || ent.meeting_action || /завтра|\d{1,2}:\d{2}/i.test(text)))) {
+    if (/как\s+проходит|условия\s+проведен/i.test(text)) { intent = 'consultation'; conf = 0.90; }
+    else { intent = 'meeting'; conf = 0.92; }
   } else if (/продл|истека|просроч|подписк|окончан[а-я]+\s+лиценз|автопродл/i.test(text)) {
     intent = 'renewal'; conf = 0.93;
-  } else if (/сколько\s+стоит|цен[аыу]|тариф|прайс|сравни|скидк|стоимост|дешев|дорог|платин|ультра|бесплатн/i.test(text)) {
+  } else if (/интеграц|1с|\bapi\b|webhook|вебхук|безопасност|фз-152|\bsla\b|техподдержк|график\s+поддержк|сроки\s+запуск|порядок\s+подключ|внедрен|миграц|перенос[а-я]*\s+данн|как\s+работает|как\s+проходит|поддерживает\s+ли|крипто|квантов|расскаж|возможност|лимит|ограничен|превышен|что\s+происходит\s+при|что\s+умеет|максимальная\s+скидка\s+предусмотр/i.test(text)) {
+    if (/сколько\s+стоит|скока\s+стоит|цен[аыу]|сравни/i.test(text)) {
+      intent = 'pricing'; secondary = 'consultation'; conf = 0.90;
+    } else {
+      intent = 'consultation'; conf = 0.91;
+    }
+  } else if (/сколько\s+стоит|скока\s+стоит|скок\s+стоит|поч[её]м|цен[аыу]|тариф|прайс|сравни|скидк|стоимост|дешев|дорог|платин|ультра|бесплатн/i.test(text)) {
     intent = 'pricing'; conf = 0.90;
-    if (/интеграц|1с|api|безопасност|sla/i.test(text)) secondary = 'consultation';
-  } else if (/интеграц|1с|\bapi\b|webhook|вебхук|безопасност|фз-152|\bsla\b|поддержк|внедрен|миграц|перенос|как\s+работает|расскаж|возможност|лимит|ограничен|превышен|что\s+умеет/i.test(text)) {
-    intent = 'consultation'; conf = 0.89;
   } else if (/купить|подключ|нужен|нужна|хочу|хотим|подбер|подобрать|интересует|ищем|внедрить/i.test(text) || ent.employees_count || ent.monthly_operations) {
     const hasOps = Boolean(ent.monthly_operations || prevSlots.monthly_operations);
     const hasEmp = Boolean(ent.employees_count || prevSlots.employees_count);
@@ -848,14 +865,24 @@ const emp = Number(slots.employees_count || 0);
 const ops = Number(slots.monthly_operations || 0);
 const reqDisc = slots.requested_discount_pct !== undefined && slots.requested_discount_pct !== null ? Number(slots.requested_discount_pct) : null;
 
-// Проверка запроса несуществующего тарифа (например «Платина», «Ультра», «VIP», «Максимум»)
+// Проверка запроса несуществующего продукта (например FlowSpace) или несуществующего тарифа
+const unknownProductAsked = slots.unknown_product || ((msg.match(/\b(Flow[A-Z][a-zA-Z0-9]+)\b/) || [])[1] && !['FlowDocs','FlowCRM','FlowReports','FlowLogistics','FlowDesk'].includes((msg.match(/\b(Flow[A-Z][a-zA-Z0-9]+)\b/) || [])[1]) ? (msg.match(/\b(Flow[A-Z][a-zA-Z0-9]+)\b/) || [])[1] : null);
 const unknownTariffMatch = msg.match(/(?:тариф[а-я]*\s+)?(платин[а-я]*|ультра|vip|максимум|премиум|бесплатн[а-я]*)/i);
+const explicitTierMatch = msg.match(/(?:^|[^а-яёa-z])(старт|бизнес|профессиональн[а-я]*|корпоративн[а-я]*)/i);
 const wantsCompare = /сравни|отлич|разниц|все\s+тариф|линейк/i.test(msg);
 const hasObjectionExpensive = /дорог|нет\s+бюджет|подешев/i.test(msg);
 
-// Фильтруем подходящие тарифы по сотрудникам и объёму операций
-const matching = tariffs.filter(t => (!emp || t.max_employees >= emp) && (!ops || t.max_operations >= ops));
-const recommended = matching.length > 0 ? matching[0] : (tariffs.length > 0 ? tariffs[tariffs.length - 1] : null);
+// Фильтруем подходящие тарифы по сотрудникам и объёму операций (или по явно названному тарифу)
+let matching = tariffs.filter(t => (!emp || t.max_employees >= emp) && (!ops || t.max_operations >= ops));
+let recommended = matching.length > 0 ? matching[0] : (tariffs.length > 0 ? tariffs[tariffs.length - 1] : null);
+if (explicitTierMatch && tariffs.length > 0) {
+  const stem = explicitTierMatch[1].toLowerCase().slice(0, 5);
+  const byName = tariffs.find(t => t.tariff_name.toLowerCase().startsWith(stem));
+  if (byName) recommended = byName;
+}
+if (unknownProductAsked) {
+  recommended = null;
+}
 const maxAllowedDisc = recommended ? Number(recommended.max_discount_pct || 0) : 0;
 const discountExceedsLimit = reqDisc !== null && reqDisc > maxAllowedDisc;
 
@@ -889,6 +916,7 @@ return [{
     recommended,
     matching_count: matching.length,
     wants_compare: wantsCompare,
+    unknown_product_asked: unknownProductAsked,
     unknown_tariff_asked: unknownTariffMatch ? unknownTariffMatch[1] : null,
     requested_discount_pct: reqDisc,
     discount_exceeds_limit: discountExceedsLimit,
@@ -975,12 +1003,15 @@ if (ctx.should_call_llm && llmOut.statusCode === 200 && llmOut.body?.choices?.[0
   logStatus = 'success';
 } else {
   const parts = [];
+  if (ctx.unknown_product_asked) {
+    parts.push(`Продукта «${ctx.unknown_product_asked}» нет в линейке FlowDesk. У нас доступны 4 продукта: **FlowDocs** (ЭДО), **FlowCRM** (продажи), **FlowReports** (аналитика) и **FlowLogistics** (логистика). Подскажите, какой из них интересен?`);
+  }
   if (ctx.unknown_tariff_asked) {
     parts.push(`Тарифа «${ctx.unknown_tariff_asked}» в линейке FlowDesk нет. Для каждого продукта доступны 4 тарифа: Старт, Бизнес, Профессиональный и Корпоративный.`);
   }
-  if (!ctx.tariffs.length) {
+  if (!ctx.unknown_product_asked && !ctx.tariffs.length) {
     parts.push('У FlowDesk доступны 4 продукта: FlowDocs (ЭДО), FlowCRM (CRM), FlowReports (аналитика) и FlowLogistics (логистика). Подскажите, какой продукт вам интересен?');
-  } else if (ctx.wants_compare && ctx.product) {
+  } else if (!ctx.unknown_product_asked && ctx.wants_compare && ctx.product) {
     parts.push(`Сравнение учебных тарифов **${ctx.product}** (данные из PostgreSQL):`);
     for (const t of ctx.tariffs) {
       parts.push(`• **${t.tariff_name}** — ${t.price_monthly} руб/мес (${t.price_yearly} руб/год), до ${t.max_employees} сотр., до ${t.max_operations} операций/мес, макс. скидка ${t.max_discount_pct}%.`);
@@ -1232,26 +1263,41 @@ def build_06_knowledge_agent(pg_cred: dict, error_wf_id: str) -> dict:
             "parameters": {
                 "operation": "executeQuery",
                 "query": (
-                    "WITH q AS (\n"
-                    "  SELECT plainto_tsquery('russian', $1) AS tsq,\n"
-                    "         websearch_to_tsquery('russian', $1) AS wsq,\n"
-                    "         regexp_replace(lower($1), '[^а-яa-z0-9\\s]', ' ', 'g') AS clean_q\n"
+                    "WITH cleaned AS (\n"
+                    "  SELECT regexp_replace(lower($1), '[^а-яa-z0-9\\s]', ' ', 'g') AS clean_q\n"
+                    "), tokens AS (\n"
+                    "  SELECT array_agg(DISTINCT w) AS words\n"
+                    "  FROM cleaned, regexp_split_to_table(clean_q, '\\s+') w\n"
+                    "  WHERE length(w) >= 2\n"
+                    "    AND w NOT IN ('есть','как','какой','какая','какие','можно','что','при','для','или','ваш','вас','у','на','по','из','в','с','и','ли','не','flowdesk','поддерживает','происходит')\n"
+                    "), q AS (\n"
+                    "  SELECT\n"
+                    "    cleaned.clean_q,\n"
+                    "    COALESCE(array_length(tokens.words, 1), 0) AS total_words,\n"
+                    "    to_tsquery('russian', COALESCE(array_to_string(tokens.words, ' | '), 'flowdesk')) AS or_tsq,\n"
+                    "    plainto_tsquery('russian', $1) AS and_tsq,\n"
+                    "    tokens.words\n"
+                    "  FROM cleaned, tokens\n"
                     "), scored AS (\n"
                     "  SELECT\n"
                     "    d.doc_code, d.title, d.category, d.product_code, c.chunk_title, c.chunk_text,\n"
-                    "    (ts_rank(c.search_tsv, q.tsq) * 2.5 + similarity(lower(c.chunk_title || ' ' || left(c.chunk_text, 400)), q.clean_q))::float8 AS score,\n"
-                    "    (c.search_tsv @@ q.tsq) AS fts_exact,\n"
-                    "    similarity(lower(c.chunk_title || ' ' || left(c.chunk_text, 400)), q.clean_q)::float8 AS trgm_sim,\n"
+                    "    (\n"
+                    "      SELECT COUNT(*) FROM unnest(COALESCE(q.words, ARRAY[]::text[])) w\n"
+                    "      WHERE c.search_tsv @@ plainto_tsquery('russian', w)\n"
+                    "    )::int AS matched_terms,\n"
+                    "    q.total_words,\n"
+                    "    (ts_rank(c.search_tsv, q.or_tsq) * 2.0 + CASE WHEN c.search_tsv @@ q.and_tsq THEN 1.5 ELSE 0 END + similarity(lower(c.chunk_title || ' ' || left(c.chunk_text, 400)), q.clean_q))::float8 AS score,\n"
                     "    CASE WHEN c.embedding IS NOT NULL THEN 'hybrid_pgvector_fts' ELSE 'postgresql_russian_fts_trgm' END AS search_method\n"
                     "  FROM flowdesk.knowledge_chunks c\n"
                     "  JOIN flowdesk.knowledge_documents d ON d.id = c.document_id\n"
                     "  CROSS JOIN q\n"
                     "  WHERE d.is_active = TRUE\n"
-                    "    AND (c.search_tsv @@ q.tsq OR similarity(lower(c.chunk_title || ' ' || left(c.chunk_text, 400)), q.clean_q) >= 0.22)\n"
+                    "    AND c.search_tsv @@ q.or_tsq\n"
                     ")\n"
                     "SELECT * FROM scored\n"
-                    "WHERE fts_exact = TRUE OR trgm_sim >= 0.22\n"
-                    "ORDER BY score DESC\n"
+                    "WHERE (total_words <= 2 AND matched_terms >= 1 AND score >= 0.25)\n"
+                    "   OR (total_words > 2 AND matched_terms >= 2 AND (matched_terms::float / GREATEST(total_words, 1)) >= 0.25)\n"
+                    "ORDER BY matched_terms DESC, score DESC\n"
                     "LIMIT 3;"
                 ),
                 "options": {"queryReplacement": "={{ [$json.user_message || ''] }}"},

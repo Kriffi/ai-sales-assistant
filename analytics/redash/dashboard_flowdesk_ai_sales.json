@@ -1,0 +1,110 @@
+{
+  "dashboard_name": "FlowDesk — AI Sales Analytics",
+  "local_url": "http://localhost:5010/dashboards/1-flowdesk-ai-sales-analytics",
+  "data_source": "FlowDesk PostgreSQL (Read-Only) [role: flowdesk_readonly]",
+  "queries_count": 17,
+  "widgets": [
+    {
+      "query_id": 1,
+      "viz_id": 2,
+      "title": "01. Общее количество обращений",
+      "viz_kind": "COUNTER"
+    },
+    {
+      "query_id": 2,
+      "viz_id": 3,
+      "title": "02. Уникальные клиенты и диалоги",
+      "viz_kind": "TABLE"
+    },
+    {
+      "query_id": 3,
+      "viz_id": 5,
+      "title": "03. Созданные лиды по источникам",
+      "viz_kind": "CHART_BAR"
+    },
+    {
+      "query_id": 4,
+      "viz_id": 6,
+      "title": "04. Квалифицированные лиды",
+      "viz_kind": "TABLE"
+    },
+    {
+      "query_id": 5,
+      "viz_id": 8,
+      "title": "05. Назначенные встречи по статусам",
+      "viz_kind": "CHART_PIE"
+    },
+    {
+      "query_id": 6,
+      "viz_id": 10,
+      "title": "06. Распределение обращений по намерениям",
+      "viz_kind": "CHART_BAR"
+    },
+    {
+      "query_id": 7,
+      "viz_id": 12,
+      "title": "07. Среднее время ответа по агентам (мс)",
+      "viz_kind": "CHART_BAR"
+    },
+    {
+      "query_id": 8,
+      "viz_id": 13,
+      "title": "08–10. SLA времени ответа: Avg, Median (P50), P95 и доля <= 30с",
+      "viz_kind": "TABLE"
+    },
+    {
+      "query_id": 9,
+      "viz_id": 14,
+      "title": "11. Количество ошибок по workflow",
+      "viz_kind": "TABLE"
+    },
+    {
+      "query_id": 10,
+      "viz_id": 15,
+      "title": "12. Процент успешных выполнений (Success Rate)",
+      "viz_kind": "TABLE"
+    },
+    {
+      "query_id": 11,
+      "viz_id": 17,
+      "title": "13. Доля передачи менеджеру (Handoff Reasons)",
+      "viz_kind": "CHART_BAR"
+    },
+    {
+      "query_id": 12,
+      "viz_id": 19,
+      "title": "14. Воронка продаж FlowDesk",
+      "viz_kind": "CHART_BAR"
+    },
+    {
+      "query_id": 13,
+      "viz_id": 20,
+      "title": "15. Конверсия лидов во встречи",
+      "viz_kind": "TABLE"
+    },
+    {
+      "query_id": 14,
+      "viz_id": 21,
+      "title": "16. Точность классификации и прогон тестов (55 сценариев)",
+      "viz_kind": "TABLE"
+    },
+    {
+      "query_id": 15,
+      "viz_id": 22,
+      "title": "17. Расход токенов по агентам и моделям",
+      "viz_kind": "TABLE"
+    },
+    {
+      "query_id": 16,
+      "viz_id": 23,
+      "title": "18. Сравнение версий промтов (v1.0 vs v2.0)",
+      "viz_kind": "TABLE"
+    },
+    {
+      "query_id": 17,
+      "viz_id": 24,
+      "title": "Фильтруемая витрина обращений (Период / Продукт / Агент / Статус / Намерение)",
+      "viz_kind": "TABLE"
+    }
+  ]
+}
