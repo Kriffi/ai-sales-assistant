@@ -1,0 +1,63 @@
+services:
+  - type: web
+    name: kriffi-ai-sales-assistant
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    region: ohio
+    branch: main
+    autoDeploy: true
+    healthCheckPath: /healthz
+    envVars:
+      - key: TZ
+        value: Europe/Moscow
+      - key: GENERIC_TIMEZONE
+        value: Europe/Moscow
+      - key: N8N_PROXY_HOPS
+        value: "1"
+      - key: N8N_PROTOCOL
+        value: https
+      - key: N8N_ENCRYPTION_KEY
+        sync: false
+      - key: DB_TYPE
+        value: postgresdb
+      - key: DB_POSTGRESDB_HOST
+        sync: false
+      - key: DB_POSTGRESDB_PORT
+        value: "5432"
+      - key: DB_POSTGRESDB_DATABASE
+        value: neondb
+      - key: DB_POSTGRESDB_SCHEMA
+        value: n8n
+      - key: DB_POSTGRESDB_USER
+        value: flowdesk_n8n_svc
+      - key: DB_POSTGRESDB_PASSWORD
+        sync: false
+      - key: DB_POSTGRESDB_SSL_ENABLED
+        value: "true"
+      - key: DB_POSTGRESDB_SSL_REJECT_UNAUTHORIZED
+        value: "false"
+      - key: DB_POSTGRESDB_POOL_SIZE
+        value: "3"
+      - key: EXECUTIONS_DATA_PRUNE
+        value: "true"
+      - key: EXECUTIONS_DATA_MAX_AGE
+        value: "168"
+      - key: EXECUTIONS_DATA_PRUNE_MAX_COUNT
+        value: "2500"
+      - key: N8N_BLOCK_ENV_ACCESS_IN_NODE
+        value: "false"
+      - key: FLOWDESK_CRM_API_KEY
+        sync: false
+      - key: FLOWDESK_LLM_BASE_URL
+        sync: false
+      - key: FLOWDESK_LLM_API_KEY
+        sync: false
+      - key: FLOWDESK_LLM_MODEL
+        sync: false
+      - key: FLOWDESK_LLM_FALLBACK_BASE_URL
+        sync: false
+      - key: FLOWDESK_LLM_FALLBACK_API_KEY
+        sync: false
+      - key: FLOWDESK_LLM_FALLBACK_MODEL
+        sync: false

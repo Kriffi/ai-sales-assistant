@@ -1,0 +1,176 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg18
+    container_name: flowdesk-postgres
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5433:5432"
+    environment:
+      POSTGRES_DB: ${LOCAL_PG_DB:-flowdesk}
+      POSTGRES_USER: ${LOCAL_PG_ADMIN_USER:-flowdesk_admin}
+      POSTGRES_PASSWORD: ${LOCAL_PG_ADMIN_PASSWORD:-flowdesk_local_admin_pass}
+      TZ: ${TZ:-Europe/Moscow}
+    volumes:
+      - flowdesk_pg_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${LOCAL_PG_ADMIN_USER:-flowdesk_admin} -d ${LOCAL_PG_DB:-flowdesk}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks:
+      - flowdesk-net
+
+  n8n:
+    image: n8nio/n8n:3.7.6
+    container_name: flowdesk-n8n
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${N8N_PORT:-5678}:5678"
+    environment:
+      TZ: ${TZ:-Europe/Moscow}
+      GENERIC_TIMEZONE: ${GENERIC_TIMEZONE:-Europe/Moscow}
+      N8N_HOST: ${N8N_HOST:-localhost}
+      N8N_PORT: 5678
+      N8N_PROTOCOL: ${N8N_PROTOCOL:-http}
+      N8N_SECURE_COOKIE: "false"
+      N8N_WEBHOOK_URL: ${N8N_WEBHOOK_URL:-http://localhost:5678/}
+      N8N_EDITOR_BASE_URL: ${N8N_EDITOR_BASE_URL:-http://localhost:5678/}
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+      # Разделённое хранилище n8n в схеме n8n (идентично облачной схеме Neon)
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: postgres
+      DB_POSTGRESDB_PORT: 5432
+      DB_POSTGRESDB_DATABASE: ${LOCAL_PG_DB:-flowdesk}
+      DB_POSTGRESDB_SCHEMA: n8n
+      DB_POSTGRESDB_USER: ${FLOWDESK_N8N_USER:-flowdesk_n8n_svc}
+      DB_POSTGRESDB_PASSWORD: ${FLOWDESK_N8N_PASSWORD}
+      # Управление историей выполнений и памятью
+      EXECUTIONS_DATA_PRUNE: "true"
+      EXECUTIONS_DATA_MAX_AGE: "168"
+      EXECUTIONS_DATA_PRUNE_MAX_COUNT: "5000"
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+      N8N_METRICS: "false"
+      # Переменные интеграций для сценариев (без передачи секретов в Git)
+      FLOWDESK_CRM_BASE_URL: ${FLOWDESK_CRM_BASE_URL:-http://localhost:5678/webhook/api/v1}
+      FLOWDESK_CRM_API_KEY: ${CRM_API_KEY}
+      FLOWDESK_LLM_BASE_URL: ${LLM_BASE_URL}
+      FLOWDESK_LLM_API_KEY: ${LLM_API_KEY}
+      FLOWDESK_LLM_MODEL: ${LLM_MODEL}
+      FLOWDESK_LLM_FALLBACK_BASE_URL: ${LLM_FALLBACK_BASE_URL}
+      FLOWDESK_LLM_FALLBACK_API_KEY: ${LLM_FALLBACK_API_KEY}
+      FLOWDESK_LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL}
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+    volumes:
+      - flowdesk_n8n_data:/home/node/.n8n
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:5678/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - flowdesk-net
+
+  # Отдельный локальный Redash (профиль analytics — не пересекается с Redash проекта TodoApp!)
+  redash-redis:
+    image: redis:7-alpine
+    container_name: flowdesk-redash-redis
+    profiles: ["analytics"]
+    restart: unless-stopped
+    networks:
+      - flowdesk-net
+
+  redash-postgres:
+    image: postgres:18.1-bookworm
+    container_name: flowdesk-redash-postgres
+    profiles: ["analytics"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: redash
+      POSTGRES_PASSWORD: ${REDASH_META_DB_PASSWORD:-flowdesk_redash_meta_pass}
+      POSTGRES_DB: redash
+    volumes:
+      - flowdesk_redash_pg_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U redash -d redash"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - flowdesk-net
+
+  redash-server:
+    image: redash/redash:26.9.0
+    container_name: flowdesk-redash-server
+    profiles: ["analytics"]
+    command: server
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${REDASH_PORT:-5010}:5000"
+    environment:
+      PYTHONUNBUFFERED: 0
+      REDASH_LOG_LEVEL: INFO
+      REDASH_REDIS_URL: redis://redash-redis:6379/0
+      REDASH_DATABASE_URL: postgresql://redash:${REDASH_META_DB_PASSWORD:-flowdesk_redash_meta_pass}@redash-postgres/redash
+      REDASH_COOKIE_SECRET: ${REDASH_COOKIE_SECRET}
+      REDASH_SECRET_KEY: ${REDASH_SECRET_KEY}
+      REDASH_WEB_WORKERS: 2
+    depends_on:
+      redash-postgres:
+        condition: service_healthy
+      redash-redis:
+        condition: service_started
+    networks:
+      - flowdesk-net
+
+  redash-scheduler:
+    image: redash/redash:26.9.0
+    container_name: flowdesk-redash-scheduler
+    profiles: ["analytics"]
+    command: scheduler
+    restart: unless-stopped
+    environment:
+      PYTHONUNBUFFERED: 0
+      REDASH_LOG_LEVEL: INFO
+      REDASH_REDIS_URL: redis://redash-redis:6379/0
+      REDASH_DATABASE_URL: postgresql://redash:${REDASH_META_DB_PASSWORD:-flowdesk_redash_meta_pass}@redash-postgres/redash
+      REDASH_COOKIE_SECRET: ${REDASH_COOKIE_SECRET}
+      REDASH_SECRET_KEY: ${REDASH_SECRET_KEY}
+    depends_on:
+      redash-server:
+        condition: service_started
+    networks:
+      - flowdesk-net
+
+  redash-worker:
+    image: redash/redash:26.9.0
+    container_name: flowdesk-redash-worker
+    profiles: ["analytics"]
+    command: worker
+    restart: unless-stopped
+    environment:
+      PYTHONUNBUFFERED: 0
+      REDASH_LOG_LEVEL: INFO
+      REDASH_REDIS_URL: redis://redash-redis:6379/0
+      REDASH_DATABASE_URL: postgresql://redash:${REDASH_META_DB_PASSWORD:-flowdesk_redash_meta_pass}@redash-postgres/redash
+      REDASH_COOKIE_SECRET: ${REDASH_COOKIE_SECRET}
+      REDASH_SECRET_KEY: ${REDASH_SECRET_KEY}
+      QUEUES: queries,scheduled_queries,celery
+      WORKERS_COUNT: 2
+    depends_on:
+      redash-server:
+        condition: service_started
+    networks:
+      - flowdesk-net
+
+volumes:
+  flowdesk_n8n_data:
+  flowdesk_pg_data:
+  flowdesk_redash_pg_data:
+
+networks:
+  flowdesk-net:
+    name: flowdesk-net
