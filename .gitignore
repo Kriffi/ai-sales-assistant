@@ -1,0 +1,43 @@
+# Секреты и переменные окружения (НИКОГДА не коммитить!)
+.env
+.env.*
+!.env.example
+
+# Ключи, сертификаты и credentials
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*credentials*.json
+*secret*.json
+*token*.txt
+
+# Локальные данные контейнеров и баз данных
+n8n_data/
+pg_data/
+redash_data/
+local_data/
+*.sqlite
+*.db
+
+# Логи и временные файлы
+*.log
+logs/
+tmp/
+temp/
+
+# ОС и редакторы
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Python / Node.js / Go
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+node_modules/
+npm-debug.log*
