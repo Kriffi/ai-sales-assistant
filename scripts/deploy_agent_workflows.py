@@ -51,6 +51,7 @@ def build_01b_telegram_gateway(error_wf_id: str, tg_cred: dict | None = None) ->
         "type": "n8n-nodes-base.telegramTrigger",
         "typeVersion": 1.2,
         "position": [160, 300],
+        "webhookId": "flowdesk-tg-bot",
         "parameters": {"updates": ["message", "callback_query"], "additionalFields": {}},
     }
     send_node = {

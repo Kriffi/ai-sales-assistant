@@ -50,7 +50,7 @@
         "operation": "executeQuery",
         "query": "WITH target_sub AS (\n  SELECT s.id\n  FROM flowdesk.subscriptions s\n  JOIN flowdesk.customers c ON c.id = s.customer_id\n  WHERE (\n    ($1::int IS NOT NULL AND s.id = $1::int AND ($2::int IS NULL OR s.customer_id = $2::int OR c.is_synthetic = TRUE))\n    OR ($1::int IS NULL AND $2::int IS NOT NULL AND s.customer_id = $2::int)\n    OR ($1::int IS NULL AND $3::text IS NOT NULL AND UPPER(c.external_code) = UPPER($3::text) AND c.is_synthetic = TRUE)\n  )\n  ORDER BY s.end_date ASC LIMIT 1\n)\nSELECT q.* FROM target_sub ts\nCROSS JOIN LATERAL flowdesk.calculate_renewal_quote(ts.id, $4::varchar, $5::numeric) q;",
         "options": {
-          "queryReplacement": "={{ [$json.collected_slots?.subscription_id || null, $json.customer_id || null, $json.collected_slots?.customer_code || null, /месяц|month/i.test($json.user_message || '') ? 'month' : 'year', $json.collected_slots?.requested_discount_pct !== undefined ? $json.collected_slots.requested_discount_pct : null] }}"
+          "queryReplacement": "={{ [/^\\d+$/.test(String($json.collected_slots?.subscription_id || '').trim()) ? Number($json.collected_slots.subscription_id) : null, $json.customer_id || null, $json.collected_slots?.customer_code || (/^CUST-\\d+$/i.test(String($json.collected_slots?.subscription_id || '').trim()) ? String($json.collected_slots.subscription_id).trim().toUpperCase() : null), /месяц|month/i.test($json.user_message || '') ? 'month' : 'year', $json.collected_slots?.requested_discount_pct !== undefined ? $json.collected_slots.requested_discount_pct : null] }}"
         }
       }
     },

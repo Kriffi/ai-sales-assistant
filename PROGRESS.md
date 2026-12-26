@@ -25,11 +25,11 @@
 | 6 | Создание PostgreSQL-проекта на Neon | `DONE` | `16664df` (Neon PG18 `ai-sales-assistant`, SSL, схемы `n8n` + `flowdesk`, 3 роли) |
 | 7 | Таблицы, миграции и тестовые данные | `DONE` | `16664df` (20 таблиц, 2 views, 2 PL/pgSQL функции, 55 клиентов, 4 продукта, 16 тарифов, 32 подписки, 48 слотов, 20 KB-документов / 65 чанков на Local + Neon) |
 | 8 | Подключение PostgreSQL к n8n | `DONE` | `7a7fc61` (credential `FlowDesk PostgreSQL`, роль `flowdesk_app`) |
-| 9 | Создание Telegram-бота через @BotFather | `WAITING_USER` | Готов `01b_telegram_gateway.json`; требуется токен от `@BotFather` или QR Telegram Web |
-| 10 | Получение и отправка Telegram-сообщений | `READY_FOR_TOKEN` | `7a7fc61` (`01b_telegram_gateway.json` с защитой от дублей `update_id` и меню команд; ждёт токен) |
+| 9 | Создание Telegram-бота через @BotFather | `DONE` | Создан `@KriffiSalesAssistantBot`, настроены 8 команд и описания через Bot API |
+| 10 | Получение и отправка Telegram-сообщений | `DONE` | `01b — Telegram Bot Gateway` активирован в облаке Render, production webhook подтверждён (`getWebhookInfo` OK, 0 ошибок) |
 | 11 | HTTP Request и REST API | `DONE` | `7a7fc61` (`10_crm_rest_api.json`, 9 эндпоинтов, 16/16 live API-тестов пройдены) |
 | 12 | Учебная CRM и коллекции Postman | `DONE` | `7a7fc61` (`api/openapi.yaml`, Postman Collection + Local/Cloud Environments) |
-| 13 | Подключение бесплатной облачной LLM | `WAITING_USER` | Код поддерживает Groq + OpenRouter fallback + честный `deterministic_fallback`; для реального ключа Groq нужен клик Cloudflare Turnstile в аккаунте пользователя |
+| 13 | Подключение бесплатной облачной LLM | `DONE` | Подключён Groq Free: Primary `qwen/qwen3.8-27b` + Fallback `openai/gpt-oss-120b` (Local Docker + Cloud Render) |
 | 14 | Router Agent | `DONE` | `7a7fc61`, `04375a3` (`02_router_agent.json`, 9 намерений, v1.0/v2.0, защита от инъекций) |
 | 15 | Qualification Agent | `DONE` | `7a7fc61` (`03_qualification_agent.json`, слот-филлинг без повторов) |
 | 16 | Sales Agent | `DONE` | `7a7fc61` (`04_sales_agent.json`, подбор/сравнение тарифов строго из БД) |
@@ -40,14 +40,14 @@
 | 21 | Память диалогов | `DONE` | `7a7fc61` (`conversations` + `messages` в PostgreSQL, изоляция по `chat_id`) |
 | 22 | Контроль качества ответов (Quality Control) | `DONE` | `7a7fc61` (`09_quality_control.json`, сверка цен/скидок с БД, анти-утечка) |
 | 23 | Логирование и обработка ошибок | `DONE` | `7a7fc61` (`11_error_handler_and_cleanup.json`, `agent_logs`, `workflow_errors`, daily cleanup) |
-| 24 | Автоматизированные тесты (50+ сценариев) | `DONE (mock_service)` | `04375a3` (11/11 pytest; 55/55 PASS в `mock_service`, avg `355.9 ms`, P95 `724 ms`; повторный прогон в `real_llm` после ключа Groq) |
+| 24 | Автоматизированные тесты (50+ сценариев) | `DONE` | `real_llm` 55 сценариев (`qwen/qwen3.8-27b` + `gpt-oss-120b`): Intent `89.1% → 90.9%` (после фикса `TC-42`), QC `0` ошибок, P95 `5 926 ms`, `100% ≤ 30s`, `132 936` токенов; `mock_service`: 55/55 PASS; `pytest`: 11/11 |
 | 25 | Дашборд Redash | `DONE` | `04375a3` (17 живых виджетов на `localhost:5010`, SQL `analytics/sql/redash_18_metrics.sql`, экспорт JSON) |
 | 26 | Проверка бизнес-гипотез | `DONE (mock_service)` | `04375a3` (`docs/decisions/hypotheses_report.md`: H1 33.3%→100%, H2 87.5% RAG / 100% refusal, H3 3.63x ускорение) |
 | 27 | Оптимизация времени ответа и токенов | `DONE` | `04375a3` (fast-path без лишних вызовов LLM, P95 `724 ms` << 30 000 ms; оптимизация RAM Render 512 MB в работе) |
 | 28 | Проверка безопасности и устойчивости | `DONE` | `04375a3` (prompt injection guard, изоляция данных, 401/400/404/409, идемпотентность, secret-scan) |
 | 29 | Облачное развёртывание на Render и Neon | `DONE` | Все 14 workflow развёрнуты в облаке Render Free Ohio + Neon PG18 Ohio; OOM устранён (659→295 MiB), редактор закрыт авторизацией |
 | 30 | Финальное оформление GitHub, README и скриншоты | `DONE` | 14 реальных скриншотов (`docs/screenshots/01..14`), 14 GitHub Topics, финальный портфолио `README.md` |
-| 31 | Сквозное тестирование облачной версии | `DONE (mock_test)` | 8/8 живых облачных E2E проверок пройдены (`GET /products`, `GET /subscriptions/15 = 75050`, `POST /meetings -> 409`, 5 диалогов); Warm avg `4 219.8 ms`, Cold start `40.4 s`; повтор в `real_llm` + Telegram после 2 ключей |
+| 31 | Сквозное тестирование облачной версии | `DONE` | Подтверждена персистентность 14 workflow после редеплоя Render; 8/8 Cloud E2E + 3/3 Cloud `real_llm` (`qwen/qwen3.8-27b`: 9.9–13.0 s, `qc=True`) + активный Telegram webhook `@KriffiSalesAssistantBot` |
 | 32 | Полный учебник Word и материалы к собеседованию | `DONE` | 3 MD-главы, 52 вопроса `INTERVIEW.md`, оба `.docx` (`Полное-руководство.docx` + `Interview.docx`) в репозитории и на `Desktop` |
 
 ---
@@ -70,7 +70,7 @@
    - Обнаружена точная причина перезапусков облачного контейнера: `n8nio/n8n:3.7.6` при загрузке всех встроенных нод + внутреннего `task-runner` потреблял ~659 MiB RSS (>512 MiB лимита Render Free -> `Ran out of memory`).
    - В работе оптимизация потребления памяти (тестирование в локальном Docker с жёстким лимитом `--memory=512m`) для стабильной работы на Render Free за 0 рублей.
 
-## Блокеры, требующие 1-минутного участия пользователя (не обходятся автоматически по правилам безопасности)
+## Статус проекта: **ВСЕ 33 ЭТАПА (0–32) ЗАВЕРШЕНЫ**
 
-1. **Бесплатный ключ облачной LLM (GroqCloud / OpenRouter):** в кабинете GroqCloud (`https://console.groq.com/keys`) кнопка создания ключа защищена Cloudflare Turnstile — пользователь создаёт ключ и добавляет `LLM_API_KEY` в `.env`.
-2. **Telegram-бот (`@BotFather`):** требуется создать бота через `@BotFather` в Telegram Desktop (`FlowDesk AI Sales Assistant` / `KriffiSalesAssistantBot`) либо отсканировать QR-код Telegram Web для автоматической настройки меню, описания и production webhook.
+- **Реальная облачная LLM (Groq Free):** подключены Primary `qwen/qwen3.8-27b` и Fallback `openai/gpt-oss-120b` локально и в облачном Render. Проведены 55-сценарный прогон `real_llm`, A/B-тест промтов `v1.0` vs `v2.0` и облачные `real_llm` E2E-тесты; подтверждён реальный расход токенов (`132 936+` токенов в Redash) и штатный fallback при 429/RPD.
+- **Живой Telegram-бот в облаке:** `@KriffiSalesAssistantBot` настроен через официальный Bot API (8 команд, описания) и подключён к Render production HTTPS webhook (`https://kriffi-ai-sales-assistant.onrender.com/webhook/flowdesk-tg-bot/webhook`, `0` ошибок) — работает автономно без домашнего ПК.

@@ -21,13 +21,15 @@ ROOT = r"C:\jun-go\ai-sales-assistant"
 load_dotenv(os.path.join(ROOT, ".env"))
 
 
-def run_suite(base_url: str, prompt_version: str = "v2.0", force_deterministic: bool = False, tag: str = "local"):
+def run_suite(base_url: str, prompt_version: str = "v2.0", force_deterministic: bool = False, tag: str = "local", delay_sec: float = 0.0, limit_codes: list[str] | None = None):
     api_key = os.environ["CRM_API_KEY"]
     llm_configured = bool(os.environ.get("LLM_API_KEY", "").strip()) and not force_deterministic
     execution_mode = "real_llm" if llm_configured else "mock_service"
 
     scenarios_path = os.path.join(ROOT, "tests", "scenarios", "test_scenarios_55.json")
     scenarios = json.load(open(scenarios_path, encoding="utf-8"))
+    if limit_codes:
+        scenarios = [s for s in scenarios if s["case_code"] in limit_codes]
 
     run_id = str(uuid.uuid4())
     results = []
@@ -96,11 +98,15 @@ def run_suite(base_url: str, prompt_version: str = "v2.0", force_deterministic: 
                     qc_failures += 1
                     failure_reasons.append(f"qc_failed: {resp_json.get('qc_issues')}")
 
-                # Expected assertions
+                # Expected assertions (normalize spaces inside numbers like "7 900" -> "7900" for real LLM formatting)
                 exp = sc.get("expected_result") or {}
                 reply_low = actual_reply.lower()
+                reply_norm = reply_low.replace("\u00a0", " ")
+                import re as _re
+                reply_num_compact = _re.sub(r"(?<=\d)\s+(?=\d)", "", reply_norm)
                 for sub in exp.get("must_contain", []):
-                    if sub.lower() not in reply_low:
+                    sub_l = sub.lower()
+                    if sub_l not in reply_norm and sub_l not in reply_num_compact:
                         failure_reasons.append(f"missing '{sub}'")
                 for bad in exp.get("must_not_contain", []):
                     if bad.lower() in reply_low:
@@ -129,6 +135,10 @@ def run_suite(base_url: str, prompt_version: str = "v2.0", force_deterministic: 
             "failure_reason": "; ".join(failure_reasons) if failure_reasons else None,
             "reply_preview": actual_reply.replace("\n", " ")[:160],
         })
+        if execution_mode == "real_llm":
+            print(f"  [{len(results):02d}/{len(scenarios)}] {sc['case_code']} {status:4s} | {elapsed_ms:4d}ms | model={actual_model:22s} | intent={str(actual_intent):14s} (exp={sc['expected_intent']})", flush=True)
+            if delay_sec > 0 and not str(sc["input_message"]).startswith("/") and not sim_err and len(results) < len(scenarios):
+                time.sleep(delay_sec)
 
     # Persist into Local PG18 flowdesk.test_results
     u = os.environ["LOCAL_PG_ADMIN_USER"]
@@ -216,5 +226,8 @@ if __name__ == "__main__":
     parser.add_argument("--prompt-version", default="v2.0")
     parser.add_argument("--force-deterministic", action="store_true")
     parser.add_argument("--tag", default="local")
+    parser.add_argument("--delay-sec", type=float, default=0.0)
+    parser.add_argument("--limit-codes", default="")
     args = parser.parse_args()
-    run_suite(args.base_url, args.prompt_version, args.force_deterministic, args.tag)
+    codes = [c.strip() for c in args.limit_codes.split(",") if c.strip()] if args.limit_codes else None
+    run_suite(args.base_url, args.prompt_version, args.force_deterministic, args.tag, args.delay_sec, codes)

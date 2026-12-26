@@ -347,8 +347,10 @@ def build_handbook_docx():
         ("09_n8n_successful_execution.png", "Рис. 6. Успешное выполнение сценария в n8n Executions"),
         ("10_error_handler.png", "Рис. 7. Глобальный обработчик ошибок и ночная очистка (11 — Error Handler & Cleanup)"),
         ("11_redash_dashboard.png", "Рис. 8. Аналитический дашборд Redash (17 виджетов по метрикам продаж и SLA)"),
-        ("12_sql_query_results.png", "Рис. 9. Пример выполненного аналитического SQL-запроса в Redash"),
-        ("13_render_cloud_live.png", "Рис. 10. Облачный сервис Render Free (Deploy Live, оптимизация RAM до 295 MiB)"),
+        ("15_redash_tokens_and_prompts.png", "Рис. 9. Реальный расход токенов LLM (qwen3.8-27b, gpt-oss-120b) и сравнение промтов в Redash"),
+        ("12_sql_query_results.png", "Рис. 10. Пример выполненного аналитического SQL-запроса в Redash"),
+        ("13_render_cloud_live.png", "Рис. 11. Облачный сервис Render Free (Deploy Live, оптимизация RAM до 295 MiB)"),
+        ("14_cloud_n8n_protected_auth.png", "Рис. 12. Защищённый экран входа облачного редактора n8n на Render"),
     ]
     shot_dir = os.path.join(ROOT, "docs", "screenshots")
     for fname, caption in shots:

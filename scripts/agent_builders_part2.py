@@ -62,7 +62,7 @@ def build_07_meeting_agent(pg_cred: dict, error_wf_id: str) -> dict:
                     "  ), '[]'::jsonb) AS existing_meetings;"
                 ),
                 "options": {
-                    "queryReplacement": "={{ [$json.collected_slots?.timezone || 'Europe/Moscow', $json.customer_id || 0] }}"
+                    "queryReplacement": "={{ [(['Europe/Moscow','Asia/Yekaterinburg','Asia/Novosibirsk','Europe/Samara','Asia/Vladivostok','Europe/Kaliningrad','UTC'].includes($json.collected_slots?.timezone) ? $json.collected_slots.timezone : (/екатеринбург|екб|\\+5/i.test(String($json.collected_slots?.timezone || $json.user_message || '')) ? 'Asia/Yekaterinburg' : /новосибирск|\\+7/i.test(String($json.collected_slots?.timezone || $json.user_message || '')) ? 'Asia/Novosibirsk' : /самар|\\+4/i.test(String($json.collected_slots?.timezone || $json.user_message || '')) ? 'Europe/Samara' : 'Europe/Moscow')), $json.customer_id || 0] }}"
                 },
             },
         },
@@ -81,7 +81,12 @@ const slots = Array.isArray(db.open_slots) ? db.open_slots : [];
 const existing = Array.isArray(db.existing_meetings) ? db.existing_meetings : [];
 const msg = String(inp.user_message || '');
 const cs = inp.collected_slots || {};
-const tz = cs.timezone || 'Europe/Moscow';
+const ALLOWED_TZ = ['Europe/Moscow', 'Asia/Yekaterinburg', 'Asia/Novosibirsk', 'Europe/Samara', 'Asia/Vladivostok', 'Europe/Kaliningrad', 'UTC'];
+const tz = ALLOWED_TZ.includes(cs.timezone)
+  ? cs.timezone
+  : (/екатеринбург|екб|\+5/i.test(String(cs.timezone || msg)) ? 'Asia/Yekaterinburg'
+     : /новосибирск|\+7/i.test(String(cs.timezone || msg)) ? 'Asia/Novosibirsk'
+     : /самар|\+4/i.test(String(cs.timezone || msg)) ? 'Europe/Samara' : 'Europe/Moscow');
 
 let action = 'list';
 if (/отмен(ить|а|яю)/i.test(msg) || cs.meeting_action === 'cancel') {

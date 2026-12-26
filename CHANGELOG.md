@@ -12,7 +12,12 @@
 - **Этапы 24–28:** Созданы 55 тестовых сценариев (`tests/scenarios/test_scenarios_55.json`), автотесты `pytest` (11/11), скрипт оценки `tests/run_evaluation.py` (55/55 PASS в `mock_service`), проверка 3 бизнес-гипотез (`docs/decisions/hypotheses_report.md`) и дашборд Redash на 17 виджетов (`analytics/sql/redash_18_metrics.sql`).
 - **Этапы 29–32:** Завершено облачное развёртывание всех 14 workflow на Render Free Ohio + Neon PG18 Ohio (8/8 живых облачных E2E проверок, Warm avg `4 219.8 ms`, Cold start `40.4 s`), настроены 14 GitHub Topics, сняты 14 реальных скриншотов (`docs/screenshots/01..14`), создан скрипт активации ключей `scripts/activate_llm_and_telegram.py`, написаны полные учебные конспекты, 52 вопроса к собеседованию (`INTERVIEW.md`), оба Word-документа (`.docx`) и финальный портфолио `README.md`.
 
+- **Финальный этап (Real LLM + Telegram Production):** Подключена реальная бесплатная облачная LLM Groq (`qwen/qwen3.8-27b` + резерв `openai/gpt-oss-120b`) локально и на Render; настроен Telegram-бот `@KriffiSalesAssistantBot` (8 команд, описания, production HTTPS webhook на Render); подтверждена персистентность 14 workflow после редеплоя Render; проведён полный 55-сценарный прогон `real_llm` (`132 936` токенов, QC `0` ошибок, P95 `5 926 ms`, `100% <= 30s`), A/B-тест `v1.0` vs `v2.0` и живой облачный `real_llm` E2E.
+
 ### Fixed
+- Исправлен разбор ответа `httpRequest` v4.2 (`options.response.response.fullResponse`) и `det.extracted_entities` в `agent_builders_part1.py` для живых LLM-ответов.
+- Добавлена санитизация `subscription_id` (`CUST-XXXX` -> `customer_code` в `05 — Renewal Agent`) и строгий IANA whitelist часовых поясов (`Asia/Yekaterinburg` и др. в `02 — Router` и `07 — Meeting Agent`, закрыт `TC-42`).
+- В `tests/run_evaluation.py` добавлена нормализация пробелов-разделителей тысяч (`7 900` == `7900`) и управление паузой `--delay-sec` под лимит `8 000 TPM`.
 - Устранён Linux OOM (>512 MB RAM) и Exit 134 на Render Free за счёт `NODES_INCLUDE` (20 нод), `N8N_PYTHON_ENABLED=false`, `N8N_RUNNERS_MAX_OLD_SPACE_SIZE=64`, `NODE_OPTIONS="--max-old-space-size=320"` и `N8N_RUNNERS_GRANT_TOKEN_TTL=120`.
 - Устранены ложные срабатывания Cloudflare WAF (HTTP 403) при HTTPS-деплое агентных workflow на Render через безопасную сборку payload (`Object.fromEntries`) и паузы между API-вызовами.
 - Исправлено сопоставление динамических webhook-путей (`:id`) в n8n 3.7.6 (`webhookId="api"`), устранено перекрытие маршрутов CRM REST API (16/16 live API-тестов пройдены).

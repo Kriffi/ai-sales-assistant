@@ -49,7 +49,7 @@ def llm_http_node(node_id: str, name: str, x: int, y: int, url_expr: str, key_ex
             "sendBody": True,
             "specifyBody": "json",
             "jsonBody": body_expr,
-            "options": {"timeout": 15000, "fullResponse": True, "neverError": True},
+            "options": {"timeout": 15000, "response": {"response": {"fullResponse": True, "neverError": True}}},
         },
     }
 
@@ -168,10 +168,10 @@ const securityFlag = blockedPhrases.some(p => lowMsg.includes(p)) || hasEnGuard;
 
 const llmKey = ($env.FLOWDESK_LLM_API_KEY || '').trim();
 const llmBase = ($env.FLOWDESK_LLM_BASE_URL || 'https://api.groq.com/openai/v1').replace(/\/$/, '');
-const llmModel = ($env.FLOWDESK_LLM_MODEL || 'llama-3.3-70b-versatile').trim();
+const llmModel = ($env.FLOWDESK_LLM_MODEL || 'qwen/qwen3.8-27b').trim();
 const fbKey = ($env.FLOWDESK_LLM_FALLBACK_API_KEY || '').trim();
 const fbBase = ($env.FLOWDESK_LLM_FALLBACK_BASE_URL || 'https://openrouter.ai/api/v1').replace(/\/$/, '');
-const fbModel = ($env.FLOWDESK_LLM_FALLBACK_MODEL || 'openrouter/free').trim();
+const fbModel = ($env.FLOWDESK_LLM_FALLBACK_MODEL || 'openai/gpt-oss-120b').trim();
 
 const forceFallback = Boolean(inp.force_deterministic || inp.simulate_llm_error);
 const shouldCallLlm = Boolean(llmKey && !securityFlag && !forceFallback);
@@ -257,7 +257,7 @@ return [{
                     "conditions": [
                         {
                             "id": "rtr_c2",
-                            "leftValue": "={{ ($json.statusCode || 500) !== 200 && Boolean($('Prepare Router Request & Guardrails').first().json.fb_key) }}",
+                            "leftValue": "={{ !(($json.body && $json.body.choices) || $json.choices) && ($json.statusCode || 500) !== 200 && Boolean($('Prepare Router Request & Guardrails').first().json.fb_key) }}",
                             "rightValue": True,
                             "operator": {"type": "boolean", "operation": "equals"},
                         }
@@ -421,8 +421,8 @@ let errorType = null;
 let tokensUsed = 0;
 
 if (!ctx.security_flag && ctx.should_call_llm) {
-  const status = rawOut.statusCode || (rawOut.body ? 200 : 500);
   const body = rawOut.body || rawOut;
+  const status = rawOut.statusCode || (body && body.choices ? 200 : 500);
   if (status === 200 && body && body.choices && body.choices[0]?.message?.content) {
     try {
       const content = String(body.choices[0].message.content).replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
@@ -457,10 +457,35 @@ if (!parsed) {
     parsed.product = det.product;
   }
   if (!parsed.product && det.product) parsed.product = det.product;
-  parsed.extracted_entities = { ...det.ent, ...(parsed.extracted_entities || {}) };
-  for (const [k, v] of Object.entries(det.ent)) {
+  const detEnt = det.extracted_entities || {};
+  parsed.extracted_entities = { ...detEnt, ...(parsed.extracted_entities || {}) };
+  for (const [k, v] of Object.entries(detEnt)) {
     if ((parsed.extracted_entities[k] === null || parsed.extracted_entities[k] === undefined) && v !== null) {
       parsed.extracted_entities[k] = v;
+    }
+  }
+  // Санитизация subscription_id: если LLM поместила туда код CUST-XXXX, переносим в customer_code
+  const rawSub = parsed.extracted_entities.subscription_id;
+  if (rawSub !== null && rawSub !== undefined && !/^\d+$/.test(String(rawSub).trim())) {
+    const custM = String(rawSub).match(/CUST-\d{4}/i);
+    if (custM && !parsed.extracted_entities.customer_code) {
+      parsed.extracted_entities.customer_code = custM[0].toUpperCase();
+    }
+    parsed.extracted_entities.subscription_id = detEnt.subscription_id || null;
+  }
+  if (parsed.extracted_entities.slot_id !== null && parsed.extracted_entities.slot_id !== undefined && !/^\d+$/.test(String(parsed.extracted_entities.slot_id).trim())) {
+    parsed.extracted_entities.slot_id = detEnt.slot_id || null;
+  }
+  // Санитизация часового пояса строго в валидный IANA TZ для PostgreSQL AT TIME ZONE
+  const rawTz = String(parsed.extracted_entities.timezone || '').trim();
+  if (rawTz) {
+    const ALLOWED_TZ = ['Europe/Moscow', 'Asia/Yekaterinburg', 'Asia/Novosibirsk', 'Europe/Samara', 'Asia/Vladivostok', 'Europe/Kaliningrad', 'UTC'];
+    if (!ALLOWED_TZ.includes(rawTz)) {
+      if (/екатеринбург|екб|yekaterinburg|\+5/i.test(rawTz)) parsed.extracted_entities.timezone = 'Asia/Yekaterinburg';
+      else if (/новосибирск|novosibirsk|\+7/i.test(rawTz)) parsed.extracted_entities.timezone = 'Asia/Novosibirsk';
+      else if (/самар|samara|\+4/i.test(rawTz)) parsed.extracted_entities.timezone = 'Europe/Samara';
+      else if (/владивосток|vladivostok|\+10/i.test(rawTz)) parsed.extracted_entities.timezone = 'Asia/Vladivostok';
+      else parsed.extracted_entities.timezone = detEnt.timezone || 'Europe/Moscow';
     }
   }
   parsed.security_flag = Boolean(parsed.security_flag || ctx.security_flag);
@@ -615,7 +640,7 @@ const ikey = 'lead-' + (inp.conversation_id || inp.request_id || 'conv') + '-' +
 
 const llmKey = ($env.FLOWDESK_LLM_API_KEY || '').trim();
 const llmBase = ($env.FLOWDESK_LLM_BASE_URL || 'https://api.groq.com/openai/v1').replace(/\/$/, '');
-const llmModel = ($env.FLOWDESK_LLM_MODEL || 'llama-3.3-70b-versatile').trim();
+const llmModel = ($env.FLOWDESK_LLM_MODEL || 'qwen/qwen3.8-27b').trim();
 
 return [{
   json: {
@@ -729,10 +754,12 @@ let usedModel = 'deterministic_fallback';
 let tokensUsed = 0;
 let logStatus = 'fallback';
 
-if (ctx.should_call_llm && llmOut.statusCode === 200 && llmOut.body?.choices?.[0]?.message?.content) {
-  reply = String(llmOut.body.choices[0].message.content).trim();
-  usedModel = llmOut.body.model || ctx.llm_body.model;
-  tokensUsed = Number(llmOut.body.usage?.total_tokens || 0);
+const llmBody = llmOut.body || llmOut;
+const llmStatus = llmOut.statusCode || (llmBody?.choices ? 200 : 500);
+if (ctx.should_call_llm && llmStatus === 200 && llmBody?.choices?.[0]?.message?.content) {
+  reply = String(llmBody.choices[0].message.content).trim();
+  usedModel = llmBody.model || ctx.llm_body.model;
+  tokensUsed = Number(llmBody.usage?.total_tokens || 0);
   logStatus = 'success';
 } else {
   const known = [];
@@ -908,7 +935,7 @@ const groundTruth = {
 
 const llmKey = ($env.FLOWDESK_LLM_API_KEY || '').trim();
 const llmBase = ($env.FLOWDESK_LLM_BASE_URL || 'https://api.groq.com/openai/v1').replace(/\/$/, '');
-const llmModel = ($env.FLOWDESK_LLM_MODEL || 'llama-3.3-70b-versatile').trim();
+const llmModel = ($env.FLOWDESK_LLM_MODEL || 'qwen/qwen3.8-27b').trim();
 
 return [{
   json: {
@@ -992,10 +1019,12 @@ let usedModel = 'deterministic_fallback';
 let tokensUsed = 0;
 let logStatus = 'fallback';
 
-if (ctx.should_call_llm && llmOut.statusCode === 200 && llmOut.body?.choices?.[0]?.message?.content) {
-  reply = String(llmOut.body.choices[0].message.content).trim();
-  usedModel = llmOut.body.model || ctx.llm_body.model;
-  tokensUsed = Number(llmOut.body.usage?.total_tokens || 0);
+const llmBody = llmOut.body || llmOut;
+const llmStatus = llmOut.statusCode || (llmBody?.choices ? 200 : 500);
+if (ctx.should_call_llm && llmStatus === 200 && llmBody?.choices?.[0]?.message?.content) {
+  reply = String(llmBody.choices[0].message.content).trim();
+  usedModel = llmBody.model || ctx.llm_body.model;
+  tokensUsed = Number(llmBody.usage?.total_tokens || 0);
   logStatus = 'success';
 } else {
   const parts = [];
@@ -1132,8 +1161,9 @@ def build_05_renewal_agent(pg_cred: dict, error_wf_id: str) -> dict:
                 ),
                 "options": {
                     "queryReplacement": (
-                        "={{ [$json.collected_slots?.subscription_id || null, $json.customer_id || null, "
-                        "$json.collected_slots?.customer_code || null, "
+                        "={{ [/^\\d+$/.test(String($json.collected_slots?.subscription_id || '').trim()) ? Number($json.collected_slots.subscription_id) : null, "
+                        "$json.customer_id || null, "
+                        "$json.collected_slots?.customer_code || (/^CUST-\\d+$/i.test(String($json.collected_slots?.subscription_id || '').trim()) ? String($json.collected_slots.subscription_id).trim().toUpperCase() : null), "
                         "/месяц|month/i.test($json.user_message || '') ? 'month' : 'year', "
                         "$json.collected_slots?.requested_discount_pct !== undefined ? $json.collected_slots.requested_discount_pct : null] }}"
                     )
@@ -1312,7 +1342,7 @@ const startedAt = Date.now();
 const chunks = $input.all().map(i => i.json).filter(c => c && c.doc_code);
 const llmKey = ($env.FLOWDESK_LLM_API_KEY || '').trim();
 const llmBase = ($env.FLOWDESK_LLM_BASE_URL || 'https://api.groq.com/openai/v1').replace(/\/$/, '');
-const llmModel = ($env.FLOWDESK_LLM_MODEL || 'llama-3.3-70b-versatile').trim();
+const llmModel = ($env.FLOWDESK_LLM_MODEL || 'qwen/qwen3.8-27b').trim();
 
 const hasChunks = chunks.length > 0;
 const searchMethod = hasChunks ? chunks[0].search_method : 'postgresql_russian_fts_trgm';
@@ -1389,13 +1419,14 @@ let logStatus = ctx.has_chunks ? 'fallback' : 'success';
 if (!ctx.has_chunks) {
   reply = 'В базе знаний FlowDesk нет точной информации по этому вопросу. Чтобы не придумывать ответ, я могу передать ваш вопрос профильному специалисту — соединить с менеджером?';
   usedModel = 'deterministic';
-} else if (ctx.should_call_llm && llmOut.statusCode === 200 && llmOut.body?.choices?.[0]?.message?.content) {
-  reply = String(llmOut.body.choices[0].message.content).trim();
+} else if (ctx.should_call_llm && (llmOut.statusCode === 200 || llmOut.choices) && (llmOut.body || llmOut)?.choices?.[0]?.message?.content) {
+  const rb = llmOut.body || llmOut;
+  reply = String(rb.choices[0].message.content).trim();
   if (!/Источники:/i.test(reply)) {
     reply += '\n\nИсточники: ' + ctx.sources.join('; ');
   }
-  usedModel = llmOut.body.model || ctx.llm_body.model;
-  tokensUsed = Number(llmOut.body.usage?.total_tokens || 0);
+  usedModel = rb.model || ctx.llm_body.model;
+  tokensUsed = Number(rb.usage?.total_tokens || 0);
   logStatus = 'success';
 } else {
   const bullets = ctx.chunks.slice(0, 2).map(c => c.chunk_text.replace(/^#+\s*/gm, '').trim().slice(0, 420));

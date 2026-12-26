@@ -100,7 +100,8 @@ flowchart LR
 ![Обработчик ошибок 11 Error Handler](docs/screenshots/10_error_handler.png)
 ![Дашборд аналитики Redash](docs/screenshots/11_redash_dashboard.png)
 
-### SQL-аналитика в Redash и облачный деплой на Render Free
+### SQL-аналитика, реальный расход токенов LLM и облачный деплой на Render Free
+![Реальный расход токенов и сравнение промтов в Redash](docs/screenshots/15_redash_tokens_and_prompts.png)
 ![Выполненный SQL-запрос в Redash](docs/screenshots/12_sql_query_results.png)
 ![Облачный деплой Render Free Live](docs/screenshots/13_render_cloud_live.png)
 
@@ -202,13 +203,18 @@ flowchart LR
 
 > **Принцип честности:** результаты `mock_service` (детерминированный пайплайн без внешнего ключа LLM) и `real_llm` строго разделены. Мы никогда не выдаём тесты без ключа LLM за вызовы языковой модели.
 
-| Набор тестов | Режим | Результат | Ключевые метрики |
+| **Набор тестов** | **Режим** | **Результат** | **Ключевые метрики** |
 |---|---|---|---|
-| **Unit + Integration (`pytest`)** | Live Local n8n + PG18 | **11 / 11 PASSED** (`1.01 s`) | 16/16 CRM API проверок, 401/400/404/409, идемпотентность |
-| **55 сценарных тестов (`v2.0`)** | `mock_service` (Local) | **55 / 55 PASS (100%)** | Intent Accuracy `100.0%`, QC Failures `0`, Avg `355.9 ms`, Median `273 ms`, P95 `724 ms`, ≤30s `100%` |
-| **55 сценарных тестов (`v1.0`)** | `mock_service` (Local) | **55 / 55 PASS (100%)** | Avg `277.6 ms`, Median `260 ms`, P95 `443 ms` (базовый прогон A/B; реальное расхождение промтов v1 vs v2 измеряется в `real_llm`) |
-| **Облачный E2E (Render + Neon)** | `mock_test` (Live Cloud) | **8 / 8 PASS (100%)** | Все 14 workflow в облаке; CRM (`200`/`409`) + 5 чат-сценариев; Warm avg `4 219.8 ms`, Cold start `~40.4 s` |
-| **55 сценарных тестов (`real_llm`)** | `real_llm` (Groq / OpenRouter) | *Ожидает ключ `LLM_API_KEY` пользователя* | Скрипт `scripts/activate_llm_and_telegram.py` готов к запуску в 1 команду |
+| **Unit + Integration (`pytest`)** | Live Local n8n + PG18 | **11 / 11 PASSED** (`0.82 s`) | 16/16 CRM API проверок, 401/400/404/409, идемпотентность, secret-scan |
+| **55 сценарных тестов (`v2.0`)** | **`real_llm`** (`Groq qwen/qwen3.8-27b` + резерв `openai/gpt-oss-120b`) | **38/55 strict PASS** (**49/55 = 89.1% semantic PASS**; **50/55 = 90.9% после фикса `TC-42`**) | Intent Accuracy `89.09%` → `90.91%`, QC Failures **`0`**, Avg **`1 862.1 ms`**, Median **`1 569 ms`**, P95 **`5 926 ms`**, ≤30s **`100.0%`**; расход: `123 347` ток. (`qwen3.8-27b`, 116 вызовов) + `9 589` ток. (`gpt-oss-120b` fallback, 5 вызовов) |
+| **A/B промтов `v1.0` vs `v2.0`** | `real_llm` (8 контрольных кейсов, `TC-01..TC-52`) | `v1.0`: **7/8 (87.5%)** → `v2.0`: **8/8 (100%)** | На `TC-05` промт `v1.0` вернул `new_sale` вместо `pricing`, после уточнения `v2.0` + фикса `TC-42` (`Asia/Yekaterinburg`) 8/8 PASS, QC Failures `0` |
+| **Облачный E2E (Render + Neon + Groq)** | **`real_test` (Live Cloud)** | **3 / 3 REAL_LLM + 8 / 8 Cloud E2E PASS** | Все 14 workflow + Telegram `@KriffiSalesAssistantBot` в облаке; `qwen/qwen3.8-27b` (`13.0 s` pricing, `9.9 s` RAG), штатный fallback (`4.7 s` renewal), Warm avg `4.22 s`, Cold start `40.4–55.2 s` |
+| **55 сценарных тестов (`v2.0` / `v1.0`)** | `mock_service` (Local) | **55 / 55 PASS (100%)** | Intent Accuracy `100.0%`, QC Failures `0`, Avg `245.3 ms`, Median `249 ms`, P95 `272 ms`, ≤30s `100%` |
+
+> **Что выявил реальный прогон LLM (инженерная ценность):**
+> 1. В 11 из 17 строгих несовпадений `qwen/qwen3.8-27b` назвала **точные цены из БД** и прошла `Quality Control`, но красиво отформатировала числа с пробелом (`7 900 ₽` вместо `"7900"` в строгом ассерте — нормализация пробелов добавлена в `tests/run_evaluation.py`).
+> 2. Реальная LLM обнаружила 2 реальных edge-case бага, невидимых на заглушках: передачу `CUST-0015` в `subscription_id` (`05 — Renewal Agent`) и русского названия `"Екатеринбург"` вместо IANA `Asia/Yekaterinburg` (`07 — Meeting Agent`, `TC-42`) — оба бага исправлены и выкачены на Local + Cloud Render.
+> 3. Подтверждена реальная работа цепочки отказоустойчивости при достижении бесплатного лимита Groq Free (`100 RPD / 8 000 TPM`): автоматическое переключение `qwen/qwen3.8-27b → openai/gpt-oss-120b → deterministic_fallback` без ошибок 500 для клиента.
 
 Полные отчёты сохраняются в [`tests/results/`](tests/results/), все 55 сценариев — в [`tests/scenarios/test_scenarios_55.json`](tests/scenarios/test_scenarios_55.json).
 
@@ -240,6 +246,9 @@ flowchart LR
 
 - **Облачный сервис:** `https://kriffi-ai-sales-assistant.onrender.com` (Render Free, Docker, регион Ohio, автодеплой из ветки `main`).
 - **Облачная БД:** Neon PostgreSQL 18 Free (`ai-sales-assistant`, AWS US East 2 Ohio, SSL `require`).
+- **Telegram-бот (работает через облачный webhook без ПК):** `@KriffiSalesAssistantBot` (*FlowDesk AI Sales Assistant*) — 8 команд (`/start`, `/products`, `/tariffs`, `/renew`, `/meeting`, `/manager`, `/help`, `/reset`), production webhook `https://kriffi-ai-sales-assistant.onrender.com/webhook/flowdesk-tg-bot/webhook`.
+- **Облачная LLM:** Groq Free — Primary `qwen/qwen3.8-27b`, Fallback `openai/gpt-oss-120b` (бесплатный лимит `100 RPD / 8 000 TPM` на модель + безопасный `deterministic_fallback`).
+- **Проверка персистентности:** после редеплоя Render с обновлением env-переменных все **14 workflow**, credentials Neon и Telegram сохранились в схеме `n8n` Neon без потерь.
 - **Инженерный кейс оптимизации RAM под Render Free (512 MB):**
   - Исходно `n8nio/n8n:3.7.6` потреблял **659 MiB RSS** (527 MiB main + 132 MiB task-runner), что вызывало OOM-перезапуски.
   - Через whitelist `NODES_INCLUDE` (20 реально используемых нод), `N8N_PYTHON_ENABLED=false`, `N8N_RUNNERS_MAX_OLD_SPACE_SIZE=64` и настройку `NODE_OPTIONS` потребление снижено до **~295–350 MiB**, полностью устранив Linux OOM на бесплатном тарифе!
