@@ -257,7 +257,7 @@
 
 1. **Короткий ответ для собеседования:** У одного Telegram Bot Token может быть активен только один webhook URL (или один getUpdates polling). Нельзя одновременно держать активным Telegram Trigger локально и на Render.
 2. **Подробное объяснение:** Если активировать Telegram Trigger на локальном компьютере, он перезапишет webhook или перехватит обновления у продакшен-бота на Render.
-3. **Реальный пример из проекта FlowDesk:** В нашем проекте `01b — Telegram Bot Gateway` локально держится в статусе `inactive` (локальные тесты идут через `POST /webhook/flowdesk/chat`), а production webhook Telegram привязывается строго к HTTPS URL Render.
+3. **Реальный пример из проекта FlowDesk:** В нашем проекте `01b — Telegram Bot Gateway` локально держится в статусе `inactive`, а production webhook Telegram (`@KriffiSalesAssistantBot`) привязан строго к HTTPS URL Render. Для удобного UX поддержаны inline-кнопки `1️⃣ FlowDocs`..`4️⃣ FlowLogistics` (`callback_query`), быстрый ввод цифрами `1–4` и отключена служебная подпись n8n (`appendAttribution: false`).
 4. **Возможный уточняющий вопрос и ответ:** Как защититься от повторной доставки одного и того же сообщения Telegram? — Проверять `update_id` в БД (`messages.external_update_id`) и игнорировать уже обработанные события.
 5. **Типичная ошибка кандидата:** Включить Telegram Trigger одновременно на тестовом и боевом сервере с одним токеном.
 6. **Что показать вживую на демо:** Показать защиту по `update_id` в `01 — Main Orchestrator` и сценарий `TC-044`.

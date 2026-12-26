@@ -126,7 +126,8 @@ flowchart LR
 
 - [`workflows/main/00_demo_onboarding_routing.json`](workflows/main/00_demo_onboarding_routing.json) — учебный стартовый сценарий маршрутизации.
 - [`workflows/main/01_main_orchestrator.json`](workflows/main/01_main_orchestrator.json) — главный оркестратор (`POST /webhook/flowdesk/chat`), идемпотентность, загрузка памяти, fast-path, `Switch`, вызов агентов, `Quality Control` и логирование.
-- [`workflows/integrations/01b_telegram_gateway.json`](workflows/integrations/01b_telegram_gateway.json) — шлюз Telegram Bot API с командами `/start`, `/products`, `/tariffs`, `/renew`, `/meeting`, `/manager`, `/help`, `/reset` и защитой от повторов `update_id`.
+- [`workflows/integrations/01b_telegram_gateway.json`](workflows/integrations/01b_telegram_gateway.json) — шлюз Telegram Bot API с командами `/start`, `/products`, `/tariffs`, `/renew`, `/meeting`, `/manager`, `/help`, `/reset`, **inline-кнопками продуктов (`1️⃣ FlowDocs`..`4️⃣ FlowLogistics`)**, отключённой служебной подписью n8n (`appendAttribution: false`) и защитой от повторов `update_id`.
+  - В `01 — Main Orchestrator` реализован **быстрый числовой выбор (`1–4` для продуктов FlowDesk, цифра слота в режиме встреч)** и распознавание одиночного названия продукта (`FlowCRM`, `FlowReports` и др.), так что клиент может выбирать продукт цифрой, кнопкой или свободным текстом.
 - [`workflows/agents/02_router_agent.json`](workflows/agents/02_router_agent.json) — классификация по 9 намерениям, защита от Prompt/SQL-инъекций, версионирование промтов `v1.0`/`v2.0`, Primary → Fallback LLM → `deterministic_fallback`.
 - [`workflows/agents/03_qualification_agent.json`](workflows/agents/03_qualification_agent.json) — сбор слотов компании без повторных вопросов и идемпотентное обновление лида.
 - [`workflows/agents/04_sales_agent.json`](workflows/agents/04_sales_agent.json) — подбор и сравнение тарифов строго из `v_active_tariffs`, отработка возражений.

@@ -71,14 +71,23 @@ def build_01b_telegram_gateway(error_wf_id: str, tg_cred: dict | None = None) ->
                     {
                         "row": {
                             "buttons": [
-                                {"text": "📦 Продукты", "additionalFields": {"callback_data": "/products"}},
-                                {"text": "💰 Тарифы", "additionalFields": {"callback_data": "/tariffs"}},
+                                {"text": "1️⃣ FlowDocs", "additionalFields": {"callback_data": "1"}},
+                                {"text": "2️⃣ FlowCRM", "additionalFields": {"callback_data": "2"}},
                             ]
                         }
                     },
                     {
                         "row": {
                             "buttons": [
+                                {"text": "3️⃣ FlowReports", "additionalFields": {"callback_data": "3"}},
+                                {"text": "4️⃣ FlowLogistics", "additionalFields": {"callback_data": "4"}},
+                            ]
+                        }
+                    },
+                    {
+                        "row": {
+                            "buttons": [
+                                {"text": "📦 Продукты", "additionalFields": {"callback_data": "/products"}},
                                 {"text": "🔄 Продление", "additionalFields": {"callback_data": "/renew"}},
                                 {"text": "📅 Встреча", "additionalFields": {"callback_data": "/meeting"}},
                                 {"text": "👤 Менеджер", "additionalFields": {"callback_data": "/manager"}},
@@ -87,7 +96,7 @@ def build_01b_telegram_gateway(error_wf_id: str, tg_cred: dict | None = None) ->
                     },
                 ]
             },
-            "additionalFields": {"parse_mode": "Markdown"},
+            "additionalFields": {"parse_mode": "Markdown", "appendAttribution": False},
         },
     }
     if tg_cred:

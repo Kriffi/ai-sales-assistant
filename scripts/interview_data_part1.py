@@ -190,7 +190,7 @@ INTERVIEW_Q_PART1 = [
         "q": "Как не допустить конфликта между локальным и облачным Telegram Webhook?",
         "short": "У одного Telegram Bot Token может быть активен только один webhook URL (или один getUpdates polling). Нельзя одновременно держать активным Telegram Trigger локально и на Render.",
         "detail": "Если активировать Telegram Trigger на локальном компьютере, он перезапишет webhook или перехватит обновления у продакшен-бота на Render.",
-        "example": "В нашем проекте `01b — Telegram Bot Gateway` локально держится в статусе `inactive` (локальные тесты идут через `POST /webhook/flowdesk/chat`), а production webhook Telegram привязывается строго к HTTPS URL Render.",
+        "example": "В нашем проекте `01b — Telegram Bot Gateway` локально держится в статусе `inactive`, а production webhook Telegram (`@KriffiSalesAssistantBot`) привязан строго к HTTPS URL Render. Для удобного UX поддержаны inline-кнопки `1️⃣ FlowDocs`..`4️⃣ FlowLogistics` (`callback_query`), быстрый ввод цифрами `1–4` и отключена служебная подпись n8n (`appendAttribution: false`).",
         "followup": "Как защититься от повторной доставки одного и того же сообщения Telegram? — Проверять `update_id` в БД (`messages.external_update_id`) и игнорировать уже обработанные события.",
         "mistake": "Включить Telegram Trigger одновременно на тестовом и боевом сервере с одним токеном.",
         "demo": "Показать защиту по `update_id` в `01 — Main Orchestrator` и сценарий `TC-044`."

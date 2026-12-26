@@ -133,15 +133,15 @@
               "row": {
                 "buttons": [
                   {
-                    "text": "📦 Продукты",
+                    "text": "1️⃣ FlowDocs",
                     "additionalFields": {
-                      "callback_data": "/products"
+                      "callback_data": "1"
                     }
                   },
                   {
-                    "text": "💰 Тарифы",
+                    "text": "2️⃣ FlowCRM",
                     "additionalFields": {
-                      "callback_data": "/tariffs"
+                      "callback_data": "2"
                     }
                   }
                 ]
@@ -150,6 +150,30 @@
             {
               "row": {
                 "buttons": [
+                  {
+                    "text": "3️⃣ FlowReports",
+                    "additionalFields": {
+                      "callback_data": "3"
+                    }
+                  },
+                  {
+                    "text": "4️⃣ FlowLogistics",
+                    "additionalFields": {
+                      "callback_data": "4"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "📦 Продукты",
+                    "additionalFields": {
+                      "callback_data": "/products"
+                    }
+                  },
                   {
                     "text": "🔄 Продление",
                     "additionalFields": {
@@ -174,7 +198,8 @@
           ]
         },
         "additionalFields": {
-          "parse_mode": "Markdown"
+          "parse_mode": "Markdown",
+          "appendAttribution": false
         }
       }
     }

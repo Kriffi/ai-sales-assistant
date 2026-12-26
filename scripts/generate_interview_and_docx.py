@@ -369,8 +369,11 @@ def build_handbook_docx():
     out_repo = os.path.join(ROOT, "docs", "learning", "AI-Sales-Assistant-Полное-руководство.docx")
     out_desk = os.path.join(DESKTOP, "AI-Sales-Assistant-Полное-руководство.docx")
     doc.save(out_repo)
-    shutil.copy2(out_repo, out_desk)
-    print(f"[OK] Saved handbook DOCX ({os.path.getsize(out_repo)} bytes) -> repo & Desktop")
+    try:
+        shutil.copy2(out_repo, out_desk)
+        print(f"[OK] Saved handbook DOCX ({os.path.getsize(out_repo)} bytes) -> repo & Desktop")
+    except PermissionError:
+        print(f"[OK] Saved handbook DOCX ({os.path.getsize(out_repo)} bytes) -> repo (Desktop file currently open in Word)")
 
 
 def build_interview_docx(interview_md: str):
@@ -392,8 +395,11 @@ def build_interview_docx(interview_md: str):
     out_repo = os.path.join(ROOT, "docs", "interview", "AI-Sales-Assistant-Interview.docx")
     out_desk = os.path.join(DESKTOP, "AI-Sales-Assistant-Interview.docx")
     doc.save(out_repo)
-    shutil.copy2(out_repo, out_desk)
-    print(f"[OK] Saved interview DOCX ({os.path.getsize(out_repo)} bytes) -> repo & Desktop")
+    try:
+        shutil.copy2(out_repo, out_desk)
+        print(f"[OK] Saved interview DOCX ({os.path.getsize(out_repo)} bytes) -> repo & Desktop")
+    except PermissionError:
+        print(f"[OK] Saved interview DOCX ({os.path.getsize(out_repo)} bytes) -> repo (Desktop file currently open in Word)")
 
 
 def main():

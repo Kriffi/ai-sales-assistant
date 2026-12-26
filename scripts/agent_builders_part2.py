@@ -889,6 +889,12 @@ return [{
                     "  SET current_intent = NULL, selected_product_code = NULL, collected_slots = '{}'::jsonb, status = 'active', context_reset_at = NOW(), updated_at = NOW()\n"
                     "  WHERE id = NULLIF($1, '')::uuid AND $2 = 'reset'\n"
                     "  RETURNING id\n"
+                    "), menu_op AS (\n"
+                    "  UPDATE flowdesk.conversations\n"
+                    "  SET current_intent = CASE WHEN $2 IN ('products', 'tariffs') THEN 'product_menu' WHEN $2 = 'meeting' THEN 'meeting' WHEN $2 = 'renew' THEN 'renewal' ELSE current_intent END,\n"
+                    "      updated_at = NOW()\n"
+                    "  WHERE id = NULLIF($1, '')::uuid AND $2 IN ('products', 'tariffs', 'meeting', 'renew')\n"
+                    "  RETURNING id\n"
                     ")\n"
                     "SELECT $2 AS cmd,\n"
                     "       (SELECT jsonb_agg(jsonb_build_object('code', code, 'name', name, 'category', category, 'desc', short_description) ORDER BY id) FROM flowdesk.products WHERE is_active = TRUE) AS products,\n"
@@ -912,13 +918,13 @@ const cmd = row.cmd;
 const prods = Array.isArray(row.products) ? row.products : [];
 
 const replies = {
-  start: 'Здравствуйте! Я **FlowDesk AI Sales Assistant** — интеллектуальный помощник по продуктам FlowDesk.\n\nВы можете писать обычным языком (например: «Нужен FlowDocs на 30 сотрудников и 1500 документов») или воспользоваться командами:\n/products — продукты FlowDesk\n/tariffs — подбор тарифов\n/renew — продление подписки\n/meeting — запись на демонстрацию\n/manager — связаться с менеджером\n/reset — сбросить контекст диалога',
-  products: 'Линейка продуктов **FlowDesk**:\n' + prods.map((p, i) => `${i + 1}. **${p.name}** (${p.category}) — ${p.desc}`).join('\n') + '\n\nНапишите название продукта, чтобы подобрать тариф!',
-  tariffs: 'Подберу точный тариф из базы PostgreSQL! Напишите, какой продукт интересует (`FlowDocs`, `FlowCRM`, `FlowReports` или `FlowLogistics`), сколько сотрудников и примерный объём операций в месяц.',
+  start: 'Здравствуйте! Я **FlowDesk AI Sales Assistant** — интеллектуальный помощник по продуктам FlowDesk.\n\nВы можете выбирать продукты **цифрами 1–4**, кнопками ниже или писать обычным языком (например: «Нужен FlowDocs на 30 сотрудников и 1500 документов»).\n\n1. **FlowDocs** (ЭДО)\n2. **FlowCRM** (CRM)\n3. **FlowReports** (BI и отчётность)\n4. **FlowLogistics** (Логистика)\n\nКоманды: /products, /tariffs, /renew, /meeting, /manager, /reset',
+  products: 'Линейка продуктов **FlowDesk**:\n' + prods.map((p, i) => `${i + 1}. **${p.name}** (${p.category}) — ${p.desc}`).join('\n') + '\n\nОтправьте цифру **1–4**, нажмите кнопку ниже или напишите название продукта, чтобы посмотреть тарифы!',
+  tariffs: 'Выберите продукт цифрой **1–4**, кнопкой ниже или напишите название с параметрами (сотрудники и операции/мес):\n' + prods.map((p, i) => `${i + 1}. **${p.name}** (${p.category})`).join('\n'),
   renew: 'Помогу рассчитать продление тестовой подписки. Напишите код демонстрационного клиента (например, `CUST-0015` — истекающая подписка) или номер подписки.',
-  meeting: 'Запишу на бесплатную 30-минутную онлайн-демонстрацию FlowDesk! Напишите «Покажи свободные слоты» и укажите удобный часовой пояс (по умолчанию МСК).',
+  meeting: 'Запишу на бесплатную 30-минутную онлайн-демонстрацию FlowDesk! Напишите «Покажи свободные слоты» (можно указать часовой пояс, например Екатеринбург) — после этого нужный слот можно выбрать цифрой.',
   manager: 'Если вы хотите сразу пообщаться с человеком, напишите ваш вопрос и «Позови менеджера» — я оформлю заявку с полным контекстом.',
-  help: 'Я помогаю подобрать продукт и тариф FlowDesk (цены строго из PostgreSQL), отвечаю на вопросы по базе знаний (RAG), рассчитываю продление подписки, бронирую встречи без накладок и передаю сложные вопросы менеджеру.\n\nКоманды: /start, /products, /tariffs, /renew, /meeting, /manager, /reset.',
+  help: 'Я помогаю подобрать продукт и тариф FlowDesk (цены строго из PostgreSQL), отвечаю на вопросы по базе знаний (RAG), рассчитываю продление подписки, бронирую встречи без накладок и передаю сложные вопросы менеджеру.\n\nУдобный выбор: отправьте цифру **1–4** (1 — FlowDocs, 2 — FlowCRM, 3 — FlowReports, 4 — FlowLogistics), нажмите кнопку под сообщением или пишите текстом.\nКоманды: /start, /products, /tariffs, /renew, /meeting, /manager, /reset.',
   reset: '🔄 Контекст диалога полностью сброшен! Чем могу помочь сейчас?'
 };
 const reply = replies[cmd] || replies.help;
@@ -991,19 +997,44 @@ const req = $('Validate Auth & Normalize Input').first().json;
 const mem = $('Check Dedup & Load Conversation Memory').first().json;
 const prevOverride = req.previous_context_override || {};
 const mergedSlots = { ...(mem.collected_slots || {}), ...(prevOverride.collected_slots || {}) };
+let curIntent = prevOverride.current_intent || mem.current_intent || null;
+let selProd = prevOverride.selected_product_code || mem.selected_product_code || null;
+let effectiveMsg = String(req.user_message || '').trim();
+
+// Удобный выбор цифрами (1–4 для продуктов FlowDesk, цифра слота в режиме встреч) и одиночным названием продукта
+const PROD_BY_NUM = { '1': 'FlowDocs', '2': 'FlowCRM', '3': 'FlowReports', '4': 'FlowLogistics' };
+const PROD_BY_NAME = { flowdocs: 'FlowDocs', flowcrm: 'FlowCRM', flowreports: 'FlowReports', flowlogistics: 'FlowLogistics' };
+const numChoice = effectiveMsg.match(/^(?:№|#|номер\s*|вариант\s*)?(\d{1,2})\s*\.?$/i);
+const singleProd = effectiveMsg.toLowerCase().replace(/[^a-z]/g, '');
+
+if (numChoice) {
+  const n = numChoice[1];
+  if (curIntent === 'meeting') {
+    effectiveMsg = `Подтверждаю слот #${n}`;
+  } else if (PROD_BY_NUM[n] && !(curIntent === 'new_sale' && selProd && !mergedSlots.employees_count)) {
+    selProd = PROD_BY_NUM[n];
+    effectiveMsg = `Сравните тарифы ${selProd}`;
+    curIntent = 'pricing';
+  }
+} else if (PROD_BY_NAME[singleProd] && effectiveMsg.split(/\s+/).length <= 2) {
+  selProd = PROD_BY_NAME[singleProd];
+  effectiveMsg = `Сравните тарифы ${selProd}`;
+  curIntent = 'pricing';
+}
+
 return [{
   json: {
     request_id: req.request_id,
     conversation_id: mem.conversation_id,
     customer_id: mem.customer_id,
-    user_message: req.user_message,
+    user_message: effectiveMsg,
     prompt_version_override: req.prompt_version_override,
     force_deterministic: req.force_deterministic,
     simulate_llm_error: req.simulate_llm_error,
     data_source: req.data_source,
     conversation_state: {
-      current_intent: prevOverride.current_intent || mem.current_intent || null,
-      selected_product_code: prevOverride.selected_product_code || mem.selected_product_code || null,
+      current_intent: curIntent,
+      selected_product_code: selProd,
       collected_slots: mergedSlots
     },
     recent_messages: Array.isArray(mem.recent_messages) ? mem.recent_messages.slice().reverse() : []
