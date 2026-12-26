@@ -207,7 +207,8 @@ flowchart LR
 | **Unit + Integration (`pytest`)** | Live Local n8n + PG18 | **11 / 11 PASSED** (`1.01 s`) | 16/16 CRM API проверок, 401/400/404/409, идемпотентность |
 | **55 сценарных тестов (`v2.0`)** | `mock_service` (Local) | **55 / 55 PASS (100%)** | Intent Accuracy `100.0%`, QC Failures `0`, Avg `355.9 ms`, Median `273 ms`, P95 `724 ms`, ≤30s `100%` |
 | **55 сценарных тестов (`v1.0`)** | `mock_service` (Local) | **55 / 55 PASS (100%)** | Avg `277.6 ms`, Median `260 ms`, P95 `443 ms` (базовый прогон A/B; реальное расхождение промтов v1 vs v2 измеряется в `real_llm`) |
-| **55 сценарных тестов (`real_llm`)** | `real_llm` (Groq / OpenRouter) | *Ожидает ключ `LLM_API_KEY` пользователя* | Скрипт `tests/run_evaluation.py` полностью готов к запуску в 1 команду |
+| **Облачный E2E (Render + Neon)** | `mock_test` (Live Cloud) | **8 / 8 PASS (100%)** | Все 14 workflow в облаке; CRM (`200`/`409`) + 5 чат-сценариев; Warm avg `4 219.8 ms`, Cold start `~40.4 s` |
+| **55 сценарных тестов (`real_llm`)** | `real_llm` (Groq / OpenRouter) | *Ожидает ключ `LLM_API_KEY` пользователя* | Скрипт `scripts/activate_llm_and_telegram.py` готов к запуску в 1 команду |
 
 Полные отчёты сохраняются в [`tests/results/`](tests/results/), все 55 сценариев — в [`tests/scenarios/test_scenarios_55.json`](tests/scenarios/test_scenarios_55.json).
 
@@ -243,8 +244,9 @@ flowchart LR
   - Исходно `n8nio/n8n:3.7.6` потреблял **659 MiB RSS** (527 MiB main + 132 MiB task-runner), что вызывало OOM-перезапуски.
   - Через whitelist `NODES_INCLUDE` (20 реально используемых нод), `N8N_PYTHON_ENABLED=false`, `N8N_RUNNERS_MAX_OLD_SPACE_SIZE=64` и настройку `NODE_OPTIONS` потребление снижено до **~295–350 MiB**, полностью устранив Linux OOM на бесплатном тарифе!
 - **Честные ограничения бесплатного тарифа (0 ₽):**
-  - Инстанс Render Free засыпает через 15 минут бездействия; пробуждение (**cold start**) на 0.1 vCPU занимает **~40–120 секунд**, тогда как прогретый (**warm**) сервис отвечает за доли секунды.
+  - Инстанс Render Free засыпает через 15 минут бездействия; фактически измеренное пробуждение (**cold start**) на 0.1 vCPU составило **40.4 секунды**, тогда как прогретый (**warm**) сервис отвечает в среднем за **4.22 секунды** (`1.5–7.5 с`, что значительно быстрее SLA 30 с).
   - Круглосуточная 100% доступность (SLA 24/7) на бесплатном тарифе не гарантируется; искусственные пинги для обхода засыпания не используются.
+  - Редактор облачного n8n защищён учётной записью владельца ([скриншот экрана авторизации](docs/screenshots/14_cloud_n8n_protected_auth.png)).
 
 ---
 

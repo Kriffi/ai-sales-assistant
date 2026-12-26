@@ -47,6 +47,7 @@ def set_env_var(key: str, value: str):
 
 def upsert_cloud_wf(api_key: str, wf: dict, activate: bool = True) -> str:
     H = {"X-N8N-API-KEY": api_key, "Content-Type": "application/json"}
+    time.sleep(1.5)
     existing = requests.get(f"{CLOUD_BASE}/api/v1/workflows?limit=100", headers=H, timeout=30).json().get("data", [])
     match = next((w for w in existing if w.get("name") == wf["name"]), None)
     payload = {
@@ -55,20 +56,25 @@ def upsert_cloud_wf(api_key: str, wf: dict, activate: bool = True) -> str:
         "connections": wf["connections"],
         "settings": wf.get("settings", {"executionOrder": "v1"}),
     }
-    if match:
-        wf_id = match["id"]
-        r = requests.put(f"{CLOUD_BASE}/api/v1/workflows/{wf_id}", headers=H, json=payload, timeout=30)
-        if r.status_code not in (200, 201):
-            raise RuntimeError(f"Cloud PUT {wf['name']} failed ({r.status_code}): {r.text[:300]}")
-        act_label = "UPDATED"
-    else:
-        r = requests.post(f"{CLOUD_BASE}/api/v1/workflows", headers=H, json=payload, timeout=30)
-        if r.status_code not in (200, 201):
-            raise RuntimeError(f"Cloud POST {wf['name']} failed ({r.status_code}): {r.text[:300]}")
-        wf_id = r.json()["id"]
-        act_label = "CREATED"
+    for attempt in range(3):
+        if match:
+            wf_id = match["id"]
+            r = requests.put(f"{CLOUD_BASE}/api/v1/workflows/{wf_id}", headers=H, json=payload, timeout=30)
+            act_label = "UPDATED"
+        else:
+            r = requests.post(f"{CLOUD_BASE}/api/v1/workflows", headers=H, json=payload, timeout=30)
+            act_label = "CREATED"
+        if r.status_code in (200, 201):
+            wf_id = match["id"] if match else r.json()["id"]
+            break
+        if r.status_code in (403, 429, 502, 503) and attempt < 2:
+            print(f"  [RETRY {attempt+1}] {wf['name']} got {r.status_code}, waiting 4s...")
+            time.sleep(4)
+            continue
+        raise RuntimeError(f"Cloud {act_label} {wf['name']} failed ({r.status_code}): {r.text[:300]}")
 
     if activate:
+        time.sleep(0.8)
         ra = requests.post(f"{CLOUD_BASE}/api/v1/workflows/{wf_id}/activate", headers=H, timeout=30)
         if ra.status_code not in (200, 201):
             raise RuntimeError(f"Cloud activate {wf['name']} failed ({ra.status_code}): {ra.text[:300]}")
@@ -101,7 +107,7 @@ def wait_for_cloud_ready(max_wait_sec: int = 180) -> int:
 
 def main():
     # 1. Verify /healthz & /rest/settings on Render
-    wakeup_ms = wait_for_cloud_ready(180)
+    wakeup_ms = wait_for_cloud_ready(260)
 
     # 2. Owner setup + login
     s = requests.Session()
@@ -238,7 +244,7 @@ def main():
         rc = requests.post(
             f"{CLOUD_BASE}/webhook/flowdesk/chat",
             headers=H,
-            json={"chat_id": cid, "channel": "api", "data_source": "real_test", "message": txt},
+            json={"chat_id": cid, "channel": "api", "data_source": "real_test" if os.environ.get("LLM_API_KEY", "").strip() else "mock_test", "message": txt},
             timeout=35,
         )
         lat = int((time.perf_counter() - t1) * 1000)

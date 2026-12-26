@@ -45,9 +45,9 @@
 | 26 | Проверка бизнес-гипотез | `DONE (mock_service)` | `04375a3` (`docs/decisions/hypotheses_report.md`: H1 33.3%→100%, H2 87.5% RAG / 100% refusal, H3 3.63x ускорение) |
 | 27 | Оптимизация времени ответа и токенов | `DONE` | `04375a3` (fast-path без лишних вызовов LLM, P95 `724 ms` << 30 000 ms; оптимизация RAM Render 512 MB в работе) |
 | 28 | Проверка безопасности и устойчивости | `DONE` | `04375a3` (prompt injection guard, изоляция данных, 401/400/404/409, идемпотентность, secret-scan) |
-| 29 | Облачное развёртывание на Render и Neon | `IN_PROGRESS` | Сервис `kriffi-ai-sales-assistant` Live на Neon PG18; OOM устранён (659→295 MiB), тюнинг heap=320MB + дозаливка 8 агентных workflow |
-| 30 | Финальное оформление GitHub, README и скриншоты | `DONE` | 13 реальных скриншотов (`docs/screenshots/01..13`), 14 GitHub Topics, финальный портфолио `README.md` |
-| 31 | Сквозное тестирование облачной версии | `IN_PROGRESS` | `scripts/setup_and_deploy_cloud_n8n.py` (4/12 workflow уже в облаке, 8/12 + live cloud E2E после деплоя heap=320MB) |
+| 29 | Облачное развёртывание на Render и Neon | `DONE` | Все 14 workflow развёрнуты в облаке Render Free Ohio + Neon PG18 Ohio; OOM устранён (659→295 MiB), редактор закрыт авторизацией |
+| 30 | Финальное оформление GitHub, README и скриншоты | `DONE` | 14 реальных скриншотов (`docs/screenshots/01..14`), 14 GitHub Topics, финальный портфолио `README.md` |
+| 31 | Сквозное тестирование облачной версии | `DONE (mock_test)` | 8/8 живых облачных E2E проверок пройдены (`GET /products`, `GET /subscriptions/15 = 75050`, `POST /meetings -> 409`, 5 диалогов); Warm avg `4 219.8 ms`, Cold start `40.4 s`; повтор в `real_llm` + Telegram после 2 ключей |
 | 32 | Полный учебник Word и материалы к собеседованию | `DONE` | 3 MD-главы, 52 вопроса `INTERVIEW.md`, оба `.docx` (`Полное-руководство.docx` + `Interview.docx`) в репозитории и на `Desktop` |
 
 ---
