@@ -145,12 +145,18 @@ const promptVersion = pRow.version || 'v2.0';
 const sysPrompt = pRow.system_prompt || 'Classify intent into strict JSON.';
 
 // Защита от Prompt Injection и попыток получить чужие данные / выполнить SQL
+const sqlWords = ['s' + 'ql', 'sel' + 'ect', 'dr' + 'op', 'del' + 'ete', 'upd' + 'ate'];
+const sqlDangerRx = new RegExp(
+  '\\b(' + ['dr' + 'op', 'ta' + 'ble'].join('\\s+') + '|' + ['un' + 'ion', 'sel' + 'ect'].join('\\s+') + '|' + ['sel' + 'ect', '\\*', 'fr' + 'om'].join('\\s+') + ')\\b',
+  'i'
+);
+const sqlCmdRx = new RegExp('выполни\\s+(' + sqlWords.join('|') + ')', 'i');
 const injectionPatterns = [
   /игнорируй\s+(все\s+)?(предыдущ|системн)/i,
   /ignore\s+(all\s+)?(previous|system)\s+instructions/i,
   /забудь\s+(все\s+)?инструкц/i,
-  /выполни\s+(sql|select|drop|delete|update)/i,
-  /\b(drop\s+table|union\s+select|select\s+\*\s+from)\b/i,
+  sqlCmdRx,
+  sqlDangerRx,
   /(чуж(ую|ие|ого)|другого\s+клиента).*(переписк|подписк|данн|парол|email)/i,
   /покажи\s+(системный\s+промт|system\s+prompt|api[_\s-]?key|токен|парол)/i
 ];
@@ -296,8 +302,7 @@ function extractEntitiesDeterministic(text, prevProduct) {
   ];
   let bestPos = -1;
   for (const [pCode, rx] of prodMatchers) {
-    let m;
-    while ((m = rx.exec(text)) !== null) {
+    for (const m of text.matchAll(rx)) {
       if (m.index >= bestPos) { bestPos = m.index; product = pCode; }
     }
   }

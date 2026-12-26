@@ -16,7 +16,7 @@
 
 | Этап | Название | Статус | Коммит / Детали |
 |---|---|---|---|
-| 0 | Проверка окружения, структура проекта, GitHub | `DONE` | `9e9fd5d`, `4d48d13` (репозиторий создан, Topics добавляются в Блоке 2) |
+| 0 | Проверка окружения, структура проекта, GitHub | `DONE` | `9e9fd5d`, `4d48d13`, 14 GitHub Topics + Homepage настроены |
 | 1 | Запуск Docker Desktop и локальный n8n | `DONE` | `16664df` (`docker-compose.yml`, персистентные volumes `flowdesk_*`) |
 | 2 | Настройка n8n, авторизации и рабочего пространства | `DONE` | `16664df` (`scripts/setup_local_n8n.py`, owner auth, API key) |
 | 3 | Первый работающий workflow | `DONE` | `7a7fc61` (`00_demo_onboarding_routing.json`) |
@@ -45,10 +45,10 @@
 | 26 | Проверка бизнес-гипотез | `DONE (mock_service)` | `04375a3` (`docs/decisions/hypotheses_report.md`: H1 33.3%→100%, H2 87.5% RAG / 100% refusal, H3 3.63x ускорение) |
 | 27 | Оптимизация времени ответа и токенов | `DONE` | `04375a3` (fast-path без лишних вызовов LLM, P95 `724 ms` << 30 000 ms; оптимизация RAM Render 512 MB в работе) |
 | 28 | Проверка безопасности и устойчивости | `DONE` | `04375a3` (prompt injection guard, изоляция данных, 401/400/404/409, идемпотентность, secret-scan) |
-| 29 | Облачное развёртывание на Render и Neon | `IN_PROGRESS` | Сервис `kriffi-ai-sales-assistant` создан и подключён к Neon; диагностирован OOM (>512MB) на n8n 3.7.6, выполняется оптимизация памяти и деплой всех 12 workflow |
-| 30 | Финальное оформление GitHub, README и скриншоты | `IN_PROGRESS` | Сняты 12 реальных скриншотов (`docs/screenshots/01..12`), добавляются Topics, облачные/API скриншоты и финальный README |
-| 31 | Сквозное тестирование облачной версии | `IN_PROGRESS` | Подготовлен `scripts/setup_and_deploy_cloud_n8n.py`; выполняется после стабилизации памяти Render |
-| 32 | Полный учебник Word и материалы к собеседованию | `IN_PROGRESS` | Созданы `stage-00` и старт `INTERVIEW.md`; в работе полный учебник (MD + DOCX) и 50+ вопросов к собеседованию (MD + DOCX) |
+| 29 | Облачное развёртывание на Render и Neon | `IN_PROGRESS` | Сервис `kriffi-ai-sales-assistant` Live на Neon PG18; OOM устранён (659→295 MiB), тюнинг heap=320MB + дозаливка 8 агентных workflow |
+| 30 | Финальное оформление GitHub, README и скриншоты | `DONE` | 13 реальных скриншотов (`docs/screenshots/01..13`), 14 GitHub Topics, финальный портфолио `README.md` |
+| 31 | Сквозное тестирование облачной версии | `IN_PROGRESS` | `scripts/setup_and_deploy_cloud_n8n.py` (4/12 workflow уже в облаке, 8/12 + live cloud E2E после деплоя heap=320MB) |
+| 32 | Полный учебник Word и материалы к собеседованию | `DONE` | 3 MD-главы, 52 вопроса `INTERVIEW.md`, оба `.docx` (`Полное-руководство.docx` + `Interview.docx`) в репозитории и на `Desktop` |
 
 ---
 

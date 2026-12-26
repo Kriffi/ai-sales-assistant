@@ -30,7 +30,8 @@ ENV N8N_LISTEN_ADDRESS=0.0.0.0 \
     N8N_PYTHON_ENABLED=false \
     N8N_RUNNERS_MAX_OLD_SPACE_SIZE=64 \
     N8N_RUNNERS_MAX_CONCURRENCY=2 \
-    NODE_OPTIONS="--max-old-space-size=256" \
+    N8N_RUNNERS_GRANT_TOKEN_TTL=120 \
+    NODE_OPTIONS="--max-old-space-size=320" \
     NODES_INCLUDE='["n8n-nodes-base.code","n8n-nodes-base.errorTrigger","n8n-nodes-base.executeWorkflow","n8n-nodes-base.executeWorkflowTrigger","n8n-nodes-base.httpRequest","n8n-nodes-base.if","n8n-nodes-base.manualTrigger","n8n-nodes-base.merge","n8n-nodes-base.noOp","n8n-nodes-base.postgres","n8n-nodes-base.respondToWebhook","n8n-nodes-base.scheduleTrigger","n8n-nodes-base.set","n8n-nodes-base.splitInBatches","n8n-nodes-base.stickyNote","n8n-nodes-base.switch","n8n-nodes-base.telegram","n8n-nodes-base.telegramTrigger","n8n-nodes-base.wait","n8n-nodes-base.webhook"]'
 
 EXPOSE 5678
